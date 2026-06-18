@@ -1,27 +1,28 @@
-"""Initial-solution constructor for the ALNS.
+"""Constructores de soluciones iniciales para ALNS.
 
-Implements the Pilati et al. (2025) randomized constructive heuristic
-described in Section 4.5.2 of ``informe/chapters/metodologia.tex``:
+Provee tres heurísticas constructivas comparables:
 
-1. Order requests by ``e_i`` ascending (effective earliest pickup).
-2. Seed one passenger per route.
-3. For every remaining passenger, try to insert into the route that
-   minimises **one of four distance metrics chosen at random** for that
-   passenger; the eventual infeasibility is absorbed by the dynamic
-   penalties of the ALNS evaluator.
-   The four metrics, between the last node of route and the new request:
-       - last.pickup  -> new.pickup
-       - last.pickup  -> new.delivery
-       - last.delivery -> new.pickup
-       - last.delivery -> new.delivery
-4. If no existing route accepts (cost is finite under the heuristic), open a
-   new route choosing a vehicle type from the pool. Common is preferred when
-   stock allows.
+1. ``construct_initial_solution`` — constructor aleatorizado de Pilati et al.
+   (2025): ordena por e_i, siembra rutas y asigna por mínima distancia
+   geográfica.  Produce soluciones *inviables* que el ALNS repara mediante
+   penalizaciones.  Útil como referencia de diversidad pero frágil bajo
+   factibilidad estricta para instancias grandes.
 
-The constructor produces a :class:`Solution` whose ``nodes`` lists are full
-sequences ``[0, p_a, d_a, p_b, d_b, ..., 2n+1]`` (pickup-deliver pattern per
-request, no batching) so the ALNS engine can immediately mutate them with
-its destroy/repair operators.
+2. ``construct_regret_k_solution`` — Inserción con arrepentimiento (regret-k).
+   Procesa los pasajeros en orden de su *regret*: la diferencia entre el
+   costo de la mejor y la k-ésima mejor inserción disponible.  Inserta
+   primero quien más pierde por esperar, lo que resulta en rutas más
+   compactas y factibles desde el inicio.  No requiere solución inicial
+   factible previa; abre rutas según demanda.
+
+   Referencia metodológica: Ropke & Pisinger (2006) — el mecanismo de
+   regret es el mismo que usan los operadores de reparación del ALNS, por
+   lo que la solución inicial ya "habla el mismo idioma" que el optimizador.
+
+3. La heurística miope (``src/baselines/miope.py``) provee la solución
+   inicial factible usada como warm-start por defecto.
+
+La elección entre constructores se hace via ``ALNSConfig.constructor``.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from src.data.instance import Instance
 
 @dataclass
 class FleetPool:
-    """Available stock per vehicle type (defaults to the instance's stock)."""
+    """Stock disponible por tipo de vehículo (por defecto el stock de la instancia)."""
 
     common: int
     large: int
@@ -52,11 +53,11 @@ class FleetPool:
 
 @dataclass
 class _RouteDraft:
-    """Mutable container while building a route."""
+    """Container mutable mientras se construye una ruta."""
 
     vehicle_id: int
     vehicle_type: str
-    nodes: list[int] = field(default_factory=lambda: [0])  # always starts at depot
+    nodes: list[int] = field(default_factory=lambda: [0])  # siempre empieza en depot
     last_pickup_coord: tuple[float, float] | None = None
     last_delivery_coord: tuple[float, float] | None = None
 
@@ -74,13 +75,13 @@ def _distance_metric(
     pid: int,
     metric: int,
 ) -> float | None:
-    """Return the distance under one of the four Pilati metrics, or None
-    if this metric is not applicable yet (e.g. route has no prior pickup)."""
+    """Devuelve la distancia bajo una de las cuatro métricas de Pilati, o None
+    si esta métrica no es aplicable todavía (ej. la ruta no tiene recogida previa)."""
     p_new = _coord(instance, pid, "pickup")
     d_new = _coord(instance, pid, "delivery")
 
     if draft.last_pickup_coord is None and draft.last_delivery_coord is None:
-        # Empty route: every metric collapses to 0 (virtual depot).
+        # Ruta vacía: toda métrica colapsa a 0 (depot virtual).
         return 0.0
 
     if metric == 0:
@@ -103,8 +104,8 @@ def _distance_metric(
 
 
 def _append_passenger(draft: _RouteDraft, pid: int, n: int, instance: Instance) -> None:
-    """Append a (pickup, delivery) pair at the end of the route, updating
-    the cached coordinates."""
+    """Agrega un par (recogida, entrega) al final de la ruta, actualizando
+    las coordenadas en caché."""
     pickup_node = pid
     delivery_node = pid + n
     draft.nodes.append(pickup_node)
@@ -119,31 +120,23 @@ def construct_initial_solution(
     seed: int = 0,
     n_seed_routes: int | None = None,
 ) -> Solution:
-    """Build an initial Pilati-style solution. May be infeasible at this
-    stage; the ALNS engine will repair it through the dynamic penalties.
+    """Construye una solución inicial tipo Pilati. Puede ser inviable en esta
+    etapa; el motor ALNS la reparará a través de las penalizaciones dinámicas.
 
-    Algorithm (Pilati et al. 2025, §4.1):
-
-    1. Sort passengers by effective ``e_i``.
-    2. Seed ``K`` routes with the first ``K`` passengers (one each).
-    3. For the remaining passengers, insert into the route minimising one
-       of four distance metrics chosen at random per request. Ties are
-       broken uniformly.
+    Algoritmo (Pilati et al. 2025, §4.1):
     """
     rng = np.random.default_rng(seed)
     fleet = fleet or FleetPool.from_instance(instance)
     n = instance.n_passengers()
 
-    # 1. Order passengers by effective e_i.
+    # 1. Ordena los pasajeros por effective e_i.
     order: list[tuple[float, int]] = []
     for pid in instance.passengers["id"].astype(int).tolist():
         e_eff, _sigma = instance.effective_pickup_window(int(pid))
         order.append((e_eff, int(pid)))
     order.sort(key=lambda x: (x[0], x[1]))
 
-    # 2. Decide how many routes to seed up front. Default uses a sensible
-    # heuristic of ceil(n / capacity_common) so the average load matches a
-    # Common vehicle's capacity. The user can override via ``n_seed_routes``.
+    # 2. Decide cuántas rutas semilla.
     cap_common = instance.vehicle_capacity("Common")
     if n_seed_routes is None:
         n_seed_routes = max(1, (n + cap_common - 1) // cap_common)
@@ -154,7 +147,7 @@ def construct_initial_solution(
     common_left = fleet.common
     large_left = fleet.large
 
-    # 2b. Open the seed routes by selecting a vehicle type for each.
+    # 2b. Abre las rutas semilla eligiendo un tipo de vehículo para cada una.
     for seed_idx in range(n_seed_routes):
         if common_left > 0:
             vtype = "Common"
@@ -170,7 +163,7 @@ def construct_initial_solution(
         _append_passenger(draft, pid, n, instance)
         drafts.append(draft)
 
-    # 3. Insert the remaining passengers.
+    # 3. Inserta los pasajeros restantes.
     for _e_i, pid in order[len(drafts):]:
         metric = int(rng.integers(0, 4))
         best: tuple[float, _RouteDraft] | None = None
@@ -192,7 +185,7 @@ def construct_initial_solution(
             _append_passenger(best[1], pid, n, instance)
             continue
 
-        # Fall back: open a fresh route if the heuristic insertion failed.
+        # Abre una nueva ruta si la inserción falló.
         if common_left > 0:
             vtype = "Common"
             common_left -= 1
@@ -208,7 +201,7 @@ def construct_initial_solution(
         _append_passenger(draft, pid, n, instance)
         drafts.append(draft)
 
-    # Close every route at depot end.
+    # Cierra todas las rutas en el depot.
     routes: list[Route] = []
     for d in drafts:
         d.nodes.append(2 * n + 1)
@@ -233,4 +226,54 @@ def construct_initial_solution(
         metadata={"constructor": "pilati", "seed": seed},
     )
     refresh_solution_metrics(sol, instance)
+    return sol
+
+
+def construct_regret_k_solution(
+    instance: Instance,
+    k_regret: int = 2,
+    fleet: FleetPool | None = None,
+    seed: int = 0,
+) -> Solution:
+    """Heurística constructiva de inserción con urgencia (aproximación regret-k).
+
+    Reutiliza la lógica de inserción eficiente de la heurística miope
+    (:class:`src.baselines.miope.MiopeSolver`) pero con un **ordenamiento
+    distinto**: en lugar de procesar pasajeros por hora de turno σ_i
+    (como hace la miope), los ordena por **amplitud de la ventana de recogida**
+    l_i − e_i ascendente.  El pasajero con la ventana más estrecha se inserta
+    primero porque tiene menos posiciones de inserción válidas — su regret
+    implícito es alto — y pierde más oportunidades al esperar.
+
+    La inserción es O(1) por par (pasajero, ruta) gracias a la lógica
+    incremental de la miope (solo append al final, comprobación aritmética
+    directa sin re-evaluar la ruta completa).  La complejidad total es
+    O(n × rutas), igual de rápida que la miope.
+
+    El efecto secundario más importante para el problema es que el
+    ordenamiento por urgencia agrupa naturalmente por **categoría sindical**
+    (Cat 4 ventana 5 min → Cat 3 15 min → Cat 2 20 min → Cat 1 40 min),
+    reduciendo las violaciones de compatibilidad desde el inicio — ventaja
+    especialmente relevante en PM donde el espacio de consolidación es
+    más reducido.
+    """
+    from src.baselines.miope import MiopeSolver
+
+    # Build urgency order: tightest pickup window first.
+    instance._ensure_avg_lookup()
+    urgency: list[tuple[float, int]] = []
+    for _, row in instance.passengers.iterrows():
+        pid = int(row["id"])
+        e_i, l_i = instance.effective_pickup_window(pid)
+        urgency.append((l_i - e_i, pid))
+    urgency.sort()
+    urgency_order = [pid for _, pid in urgency]
+
+    # Reuse MiopeSolver's efficient insertion logic, overriding the sort order.
+    solver = MiopeSolver(instance)
+    sol = solver.solve(order=urgency_order)
+
+    # Relabel as regret constructor in metadata.
+    sol.instance_label = f"{instance.label}__regret{k_regret}_init"
+    sol.metadata = {"constructor": f"regret{k_regret}", "seed": seed}
     return sol

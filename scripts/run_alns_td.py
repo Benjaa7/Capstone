@@ -1,7 +1,7 @@
-"""Run ALNS on the full AM instance with Time-Dependent (XGBoost) travel times.
+"""Ejecuta el ALNS sobre la instancia AM completa con tiempos Time-Dependent (XGBoost).
 
-Compares cost vs the static run stored in results/alns_caso_base.json.
-Usage:
+Compara el costo contra la corrida estática almacenada en results/alns_am_static_n620.json.
+Uso:
     python scripts/run_alns_td.py [--n N] [--seed S] [--time-limit T]
 """
 
@@ -16,6 +16,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 warnings.filterwarnings("ignore")
 
+try:  # consola Windows: evita UnicodeEncodeError con caracteres fuera de cp1252
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:  # noqa: BLE001
+    pass
+
 from src.alns.engine import ALNSConfig, run_alns  # noqa: E402
 from src.baselines.miope import MiopeSolver  # noqa: E402
 from src.data import Instance  # noqa: E402
@@ -24,45 +29,67 @@ from src.data.case_base import select_case_base  # noqa: E402
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--n", type=int, default=620, help="Number of passengers (0=full)")
+    p.add_argument("--n", type=int, default=620, help="Número de pasajeros (0=instancia completa)")
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--time-limit", type=int, default=3600)
-    p.add_argument("--no-td", action="store_true", help="Skip XGBoost (static baseline)")
+    p.add_argument("--time-limit", type=int, default=3600, help="Límite de tiempo en segundos")
+    p.add_argument("--no-td", action="store_true", help="Omitir XGBoost (tiempos estáticos)")
+    p.add_argument("--instance", default="AM", choices=["AM", "PM"], help="Instancia a resolver")
+    p.add_argument("--r-tolerance", type=float, default=0.0,
+                   help="Holgura de ride-time (s) admisible para incumbentes. "
+                        "0.0=estricto (modelo principal); >0 para análisis de sensibilidad.")
+    p.add_argument("--from-pilati", action="store_true",
+                   help="Arrancar el ALNS desde el constructor aleatorizado de Pilati (infactible) en vez del "
+                        "warm-start miope. Experimental: bajo factibilidad estricta no converge de forma fiable.")
+    p.add_argument("--constructor", default="miope",
+                   choices=["miope", "regret2", "regret3", "pilati"],
+                   help="Heurística constructiva para la solución inicial del ALNS. "
+                        "'miope' (default): greedy factible. "
+                        "'regret2'/'regret3': inserción con arrepentimiento desde solución vacía. "
+                        "'pilati': constructor aleatorizado de Pilati (experimental).")
     args = p.parse_args()
 
-    print("Loading AM instance...")
-    full = Instance.from_files(instance="AM")
+    print(f"Cargando instancia {args.instance}...")
+    full = Instance.from_files(instance=args.instance)
     if args.n < len(full.passengers):
         inst = select_case_base(full, n=args.n, seed=args.seed)
     else:
         inst = full
-    print(f"  passengers: {inst.n_passengers()}  cats: {inst.category_counts().to_dict()}")
+    print(f"  Pasajeros: {inst.n_passengers()}  Categorías: {inst.category_counts().to_dict()}")
 
-    # 1. Warm static caches
-    print("Warming caches...")
+    # 1. Pre-calentar cachés
+    print("Pre-calentando cachés...")
     inst._ensure_avg_lookup()
     for _, row in inst.passengers.iterrows():
         inst.effective_pickup_window(int(row["id"]))
     inst._ensure_vehicle_cache()
 
-    # 2. Load XGBoost TD tables
+    # 2. Cargar tablas TD con XGBoost
     if not args.no_td:
-        print("Pre-computing XGBoost TD lookup tables...")
+        print("Pre-calculando tablas de tiempos XGBoost (batch)...")
         inst.use_xgboost_batch(verbose=True)
-        mode = "TD (XGBoost)"
+        modo = "TD (XGBoost)"
     else:
-        mode = "Static (matrix avg)"
+        modo = "Estático (promedio de matrices)"
 
-    print(f"\nMode: {mode}")
+    print(f"\nModo: {modo}")
     print("=" * 60)
 
-    # 3. Miope warm-start
-    print("Computing miope warm-start...")
+    # 3. Solución miope de referencia (para medir la mejora; warm-start solo si se pide)
+    print("Calculando solución miope de referencia...")
     miope_sol = MiopeSolver(inst).solve()
-    print(f"  miope cost: {miope_sol.total_cost:,.0f} CLP  vehicles: {miope_sol.n_vehicles_used}")
+    print(f"  Miope: {miope_sol.total_cost:,.0f} CLP  ({miope_sol.n_vehicles_used} vehículos)")
 
-    # 4. ALNS
-    print("Running ALNS...")
+    # Selección de constructor / warm-start.
+    # --from-pilati es alias legacy de --constructor pilati.
+    constructor = "pilati" if args.from_pilati else args.constructor
+    if constructor == "miope":
+        initial = miope_sol
+    else:
+        initial = None  # el engine construye desde cero con el constructor elegido
+    print(f"  Solución inicial del ALNS: {constructor}")
+
+    # 4. Ejecutar ALNS
+    print("Ejecutando ALNS...")
     result = run_alns(
         inst,
         ALNSConfig(
@@ -72,41 +99,56 @@ def main() -> None:
             seed=args.seed,
             verbose=True,
             log_every=100,
-            initial=miope_sol,
+            initial=initial,
+            constructor=constructor,
+            r_tolerance=args.r_tolerance,
         ),
     )
 
-    # 5. Results
-    improvement = (miope_sol.total_cost - result.best_score) / miope_sol.total_cost * 100
+    # 5. Resultados
+    feasible = bool(result.metadata.get("feasible_found", result.best_score < float("inf")))
+    final_cost = result.best_score if feasible else result.best.total_cost
+    mejora = (miope_sol.total_cost - final_cost) / miope_sol.total_cost * 100
     print()
     print("=" * 60)
-    print(f"Mode:       {mode}")
-    print(f"MIOPE:      {miope_sol.total_cost:>12,.0f} CLP  ({miope_sol.n_vehicles_used} vehicles)")
-    print(f"ALNS best:  {result.best_score:>12,.0f} CLP  ({result.best.n_vehicles_used} vehicles)")
-    print(f"Improvement: {improvement:+.2f}%")
-    print(f"Iterations:  {result.iterations}")
-    print(f"Runtime:     {result.runtime_s:.1f}s")
+    print(f"Modo:         {modo}")
+    print(f"Factibilidad: {'ESTRICTA' if result.metadata.get('strict_feasible') else 'relajada'} "
+          f"(r_tol={result.metadata.get('r_tolerance')}s)")
+    print(f"Miope:        {miope_sol.total_cost:>12,.0f} CLP  ({miope_sol.n_vehicles_used} vehículos)")
+    print(f"ALNS mejor:   {final_cost:>12,.0f} CLP  ({result.best.n_vehicles_used} vehículos)")
+    print(f"Mejora:       {mejora:+.2f}%")
+    if not feasible:
+        print(f"[!] Sin factibilidad estricta; se reporta la solucion de menor violacion "
+              f"(residuo aprox {result.metadata.get('fallback_violation_sum', 0):.0f}).")
+    print(f"Iteraciones:  {result.iterations}")
+    print(f"Tiempo:       {result.runtime_s:.1f}s")
     print("=" * 60)
 
-    # 6. Save
+    # 6. Guardar resultados
     tag = "td" if not args.no_td else "static"
-    out_path = Path("results") / f"alns_{tag}_n{inst.n_passengers()}.json"
+    out_path = Path("results") / f"alns_{args.instance.lower()}_{tag}_n{inst.n_passengers()}.json"
     out_path.parent.mkdir(exist_ok=True)
     result.best.save(out_path)
     meta_path = out_path.with_suffix(".meta.json")
     with meta_path.open("w") as f:
         json.dump({
-            "mode": mode,
-            "n_passengers": inst.n_passengers(),
-            "miope_cost": miope_sol.total_cost,
-            "alns_cost": result.best_score,
-            "improvement_pct": improvement,
-            "iterations": result.iterations,
-            "runtime_s": result.runtime_s,
-            "vehicles_miope": miope_sol.n_vehicles_used,
-            "vehicles_alns": result.best.n_vehicles_used,
+            "instancia": args.instance,
+            "modo": modo,
+            "solucion_inicial": "pilati" if args.from_pilati else "miope",
+            "r_tolerance": result.metadata.get("r_tolerance"),
+            "strict_feasible": result.metadata.get("strict_feasible"),
+            "feasible_found": feasible,
+            "fallback_violation_sum": result.metadata.get("fallback_violation_sum"),
+            "n_pasajeros": inst.n_passengers(),
+            "costo_miope": miope_sol.total_cost,
+            "costo_alns": final_cost,
+            "mejora_pct": mejora,
+            "iteraciones": result.iterations,
+            "tiempo_s": result.runtime_s,
+            "vehiculos_miope": miope_sol.n_vehicles_used,
+            "vehiculos_alns": result.best.n_vehicles_used,
         }, f, indent=2)
-    print(f"Saved: {out_path}")
+    print(f"Guardado en: {out_path}")
 
 
 if __name__ == "__main__":

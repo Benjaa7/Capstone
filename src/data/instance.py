@@ -212,8 +212,10 @@ class Instance:
                 dist = base_lookup[k][1]
                 new_lookup[k] = (float(xgb_t), float(dist))
             self._time_lookup[hour] = new_lookup
-            # Invalidate the average cache so it gets recomputed from new values.
+            # Invalidate caches that depend on travel times.
             self._avg_lookup = {}
+            self._solo_cache = None        # solo_passenger_ids uses tau()
+            self._eff_pickup_cache = {}    # effective_pickup_window uses tau_direct
             elapsed = _time.perf_counter() - t0
             if verbose:
                 print(f"  hour {hour:02d}h: {len(keys)} pairs, XGB in {elapsed:.1f}s")
@@ -316,10 +318,10 @@ class Instance:
     def effective_pickup_window(self, pid: int) -> tuple[float, float]:
         """Return ``(e_i_eff, l_i)`` for passenger ``pid``.
 
-        ``e_i_eff = min(pickup_from, sigma - W_r - tau_direct - s_p - s_d)``
-        so that direct travel from the relaxed earliest pickup arrives within
-        the ``W_r`` advance window. ``l_i`` is the unmodified ``sigma_i``.
-        Cached on first access — this is called heavily by the ALNS.
+        For AM: ``e_i_eff = min(pickup_from, sigma - W_r - tau_direct - s_p - s_d)``.
+        For PM: ``pickup_from`` is absent (NaN), so ``e_i_eff`` is derived solely
+        from the feasibility constraint to ensure on-time arrival within W_r.
+        Cached on first access — called heavily by the ALNS inner loop.
         """
         pid = int(pid)
         if pid in self._eff_pickup_cache:
@@ -335,7 +337,12 @@ class Instance:
         s_p = float(self.others["pickup_duration"])
         s_d = float(self.others["delivery_duration"])
         feasibility = max(0.0, sigma - W_r - tau_direct - s_p - s_d)
-        e_eff = min(e_raw, feasibility) if e_raw > feasibility else e_raw
+        import math
+        if math.isnan(e_raw):
+            # PM instance: no explicit pickup_from — use feasibility bound directly.
+            e_eff = feasibility
+        else:
+            e_eff = min(e_raw, feasibility) if e_raw > feasibility else e_raw
         result = (e_eff, sigma)
         self._eff_pickup_cache[pid] = result
         return result

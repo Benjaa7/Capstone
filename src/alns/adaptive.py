@@ -1,12 +1,12 @@
-"""Adaptive operator selection for the ALNS.
+"""Selección adaptativa de operadores para el ALNS.
 
-Implements the roulette-wheel mechanism with periodic weight updates as
-described in Section 4.5 of ``informe/chapters/metodologia.tex``:
+Implementa el mecanismo de rueda de la fortuna con actualizaciones periódicas
+de ponderaciones según lo descrito en la Sección 4.5 de ``informe/chapters/metodologia.tex``:
 
     w_{i, j+1} = w_{i, j} (1 - ρ) + ρ · π_i / θ_i
 
-with scores σ₁ = 10 (new global best), σ₂ = 2 (new reference), σ₃ = 0
-(otherwise) and reaction factor ρ = 0.1 (Pilati 2025).
+con puntuaciones σ₁ = 10 (nuevo óptimo global), σ₂ = 2 (nuevo referente),
+σ₃ = 0 (caso contrario) y factor de reacción ρ = 0.1 (Pilati 2025).
 """
 
 from __future__ import annotations
@@ -18,15 +18,15 @@ import numpy as np
 
 @dataclass
 class AdaptiveParams:
-    """Hyper-parameters for the adaptive operator selection."""
+    """Hiper-parámetros para la selección adaptativa de operadores."""
 
-    sigma1: float = 10.0  # new global best
-    sigma2: float = 2.0  # new reference (improving over s*)
-    sigma3: float = 0.0  # otherwise
-    rho: float = 0.1  # reaction factor
-    segment_length: int = 100  # iterations between weight updates
+    sigma1: float = 10.0  # nuevo óptimo global
+    sigma2: float = 2.0  # nuevo referente (mejorando sobre s*)
+    sigma3: float = 0.5  # caso contrario (> 0 evita colapso de pesos a min_weight)
+    rho: float = 0.1  # factor de reacción
+    segment_length: int = 100  # iteraciones entre actualizaciones de ponderación
     init_weight: float = 1.0
-    min_weight: float = 0.05  # avoid weights collapsing to 0
+    min_weight: float = 0.05  # evita que las ponderaciones colapsen a 0
 
 
 @dataclass
@@ -37,7 +37,7 @@ class _OperatorStats:
 
 
 class RouletteWheel:
-    """Track per-operator weights and select with probability ∝ weight."""
+    """Selecciona operadores según su peso relativo (rueda de la fortuna)."""
 
     def __init__(
         self,
@@ -89,7 +89,7 @@ class RouletteWheel:
         rho = self.params.rho
         for name, st in self.stats.items():
             if st.uses == 0:
-                # No usage in this segment — keep current weight, just lightly damp.
+                # Sin uso en este segmento — mantener el peso actual, solo amortiguar ligeramente.
                 avg_score = 0.0
             else:
                 avg_score = st.score / st.uses

@@ -80,8 +80,22 @@ def load_passengers(xlsx_path: Path) -> pd.DataFrame:
     }
     df = df.rename(columns=rename_map)
 
-    df["e_i"] = df["e_i"].apply(_to_seconds)
+    # PM instance has no 'Pickup From' column — e_i will be computed lazily
+    # by Instance.effective_pickup_window() from sigma_i and W_r.
+    # AM instance has 'Pickup From'; both are normalised here.
+    if "e_i" not in df.columns:
+        df["e_i"] = float("nan")
+
+    df["e_i"] = df["e_i"].apply(lambda v: _to_seconds(v) if not (
+        isinstance(v, float) and np.isnan(v)
+    ) else float("nan"))
     df["sigma_i"] = df["sigma_i"].apply(_to_seconds)
+    # For PM, sigma_i uses hours 22–01 — hours 0 and 1 fall in the next calendar day
+    # (i.e., 00:XX:XX → 86400 + seconds). Shift them to keep chronological order.
+    if df["sigma_i"].min() < 7200:  # any hour < 2 AM → next-day shift
+        df["sigma_i"] = df["sigma_i"].apply(
+            lambda s: s + 86400 if s < 7200 else s
+        )
     df["priority"] = df["priority"].astype(int)
     df["id"] = df["id"].astype(int)
     return df.reset_index(drop=True)

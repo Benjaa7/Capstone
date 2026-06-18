@@ -1,22 +1,12 @@
-"""ALNS destroy operators.
+"""Operadores de destrucción ALNS.
 
-Each operator removes ``k`` requests from a :class:`Solution` and returns
-the (now partial) solution together with the list of removed passenger ids.
-The repair operators (in :mod:`src.alns.repair`) then re-insert these
-passengers somewhere — possibly into a different route.
-
-All operators are pure functions ``(sol, k, rng, eval) -> (sol', removed)``
-and do not mutate the input solution.
-
-Catalogue (matching Table 1 of ``informe/chapters/metodologia.tex``):
-
-* ``random_removal``        — diversification baseline.
-* ``worst_removal``         — removes requests with the highest insertion cost.
-* ``related_removal``       — Shaw-style: similar in distance + time + category.
-* ``load_violation_removal``— targets capacity-excess regions.
-* ``time_based_removal``    — targets ride-time / advance violations.
-* ``category_violation_removal`` (novel) — targets sindical incompatibilities.
-* ``route_removal``         — empties the smallest active route entirely.
+* ``random_removal``        — baseline de diversificación.
+* ``worst_removal``         — elimina solicitudes con el mayor costo de inserción.
+* ``related_removal``       — estilo Shaw: similar en distancia + tiempo + categoría.
+* ``load_violation_removal``— apunta a regiones con exceso de capacidad.
+* ``time_based_removal``    — apunta a violaciones de tiempo de viaje / adelanto.
+* ``category_violation_removal`` (novel) — apunta a incompatibilidades sindicales.
+* ``route_removal``         — elimina la ruta activa más pequeña por completo.
 """
 
 from __future__ import annotations
@@ -42,9 +32,9 @@ def _route_passengers(route: Route, n: int) -> list[int]:
 
 
 def _remove_passengers_from_solution(sol: Solution, pids: list[int], n: int) -> Solution:
-    """Return a *new* :class:`Solution` with ``pids`` removed from every route.
+    """Devuelve una *nueva* :class:`Solution` con ``pids`` eliminados de cada ruta.
 
-    Empty routes (no remaining passengers) are dropped.
+    Las rutas vacías (sin pasajeros restantes) se eliminan.
     """
     pid_set = set(pids)
     new_routes: list[Route] = []
@@ -93,7 +83,7 @@ def _all_passengers(sol: Solution, n: int) -> list[int]:
 def random_removal(
     sol: Solution, k: int, rng: np.random.Generator, instance: Instance
 ) -> tuple[Solution, list[int]]:
-    """Remove ``k`` passengers chosen uniformly at random."""
+    """Elimina ``k`` pasajeros elegidos uniformemente al azar."""
     n = sol.n_passengers
     pool = _all_passengers(sol, n)
     if not pool:
@@ -107,21 +97,15 @@ def random_removal(
 def worst_removal(
     sol: Solution, k: int, rng: np.random.Generator, instance: Instance
 ) -> tuple[Solution, list[int]]:
-    """Remove ``k`` passengers whose round-trip cost is highest in their route.
-
-    For each passenger we compute its detour cost: the additional distance
-    contributed by the (pickup, delivery) pair beyond a straight-line skip.
-    Passengers with the largest detour are removed first; mild stochasticity
-    is added by sampling among the top candidates.
-    """
     n = sol.n_passengers
     cost_per_meter = float(instance.others["cost_per_meter"])
     pax = instance.passengers.set_index("id")
     candidates: list[tuple[float, int]] = []
 
     for route in sol.routes:
-        # Compute per-passenger detour cost as: distance from prev pickup-node
-        # to current pickup-node + distance from current delivery-node to next.
+        # Calcula el costo de desvío por pasajero: distancia desde el nodo de recogida
+        # anterior al nodo de recogida actual + distancia desde el nodo de entrega
+        # actual al siguiente.
         nodes = route.nodes
         for idx, node in enumerate(nodes):
             if not (1 <= node <= n):
@@ -143,10 +127,10 @@ def worst_removal(
     if not candidates:
         return sol, []
 
-    # Sort descending by detour cost
+    # Ordena por costo de desvío
     candidates.sort(key=lambda x: x[0], reverse=True)
     k = min(k, len(candidates))
-    # Random pick from top-2k to inject diversification (Shaw-style).
+    # Selección aleatoria de los top-2k para inyectar diversificación (estilo Shaw).
     top = candidates[: min(2 * k, len(candidates))]
     chosen_idx = rng.choice(len(top), size=k, replace=False)
     chosen = [int(top[i][1]) for i in chosen_idx]
@@ -156,10 +140,11 @@ def worst_removal(
 def related_removal(
     sol: Solution, k: int, rng: np.random.Generator, instance: Instance
 ) -> tuple[Solution, list[int]]:
-    """Shaw removal: remove a seed plus the most similar requests.
+    """Shaw removal: remueve una semilla más las solicitudes más similares.
 
-    Similarity is a weighted sum of normalized distance, time-window proximity
-    and same-category bonus, following Ropke & Pisinger (2006).
+    La similitud es una suma ponderada de distancia normalizada, proximidad
+    de la ventana de tiempo y bonificación por misma categoría, siguiendo
+    a Ropke & Pisinger (2006).
     """
     n = sol.n_passengers
     pool = _all_passengers(sol, n)
@@ -290,6 +275,53 @@ def category_violation_removal(
     return _remove_passengers_from_solution(sol, chosen, n), chosen
 
 
+def ride_time_removal(
+    sol: Solution, k: int, rng: np.random.Generator, instance: Instance
+) -> tuple[Solution, list[int]]:
+    """Remove passengers ranked by individual ride-time excess.
+
+    Scores each non-solo passenger by how much their ride time exceeds M_r in
+    the current schedule (ASAP, without FTS correction).  Removing them lets
+    the repair operator reinsert at positions where idle time at the delivery
+    location is minimised.  Falls back to :func:`worst_removal` when no
+    ride-time violations exist.
+    """
+    n = sol.n_passengers
+    s_pickup = float(instance.others["pickup_duration"])
+    solo_pids: set[int] = instance.solo_passenger_ids
+    scored: list[tuple[float, int]] = []
+
+    for route in sol.routes:
+        ev = evaluate_route(route, instance)
+        for node in route.nodes:
+            if not (n + 1 <= node <= 2 * n):
+                continue
+            pid = node - n
+            if pid in solo_pids:
+                continue
+            pickup_node = pid
+            t_p = ev.start_times.get(pickup_node)
+            t_d = ev.start_times.get(node)
+            if t_p is None or t_d is None:
+                continue
+            info = instance.pax_dict(pid)
+            _, M_r = instance.union[info["priority"]]
+            ride = t_d - (t_p + s_pickup)
+            excess = max(0.0, ride - M_r)
+            if excess > 1e-6:
+                scored.append((excess, pid))
+
+    if not scored:
+        return worst_removal(sol, k, rng, instance)
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    k = min(k, len(scored))
+    top = scored[: min(2 * k, len(scored))]
+    chosen_idx = rng.choice(len(top), size=k, replace=False)
+    chosen = [int(top[i][1]) for i in chosen_idx]
+    return _remove_passengers_from_solution(sol, chosen, n), chosen
+
+
 def route_removal(
     sol: Solution, k: int, rng: np.random.Generator, instance: Instance
 ) -> tuple[Solution, list[int]]:
@@ -327,13 +359,72 @@ def _coord_for_node(instance: Instance, node: int, n: int) -> tuple[float, float
     return float(row["delivery_lat"]), float(row["delivery_lon"])
 
 
+def delivery_cluster_removal(
+    sol: Solution, k: int, rng: np.random.Generator, instance: Instance
+) -> tuple[Solution, list[int]]:
+    """Shaw-style removal weighted on delivery-location similarity.
+
+    Designed for PM-like instances where passengers share a small number of
+    destination sites (hospitals).  By clustering removals around a common
+    delivery location, the repair operator has a better chance of
+    consolidating those passengers into a single route.
+
+    Similarity = 0.15 * d_pickup/1000 + 0.60 * d_delivery/1000
+                 + 0.15 * |e_i - e_j|/600 + 0.10 * |cat_i - cat_j|
+    (delivery distance dominates; pickup distance is still present to
+    avoid creating infeasibly long detours.)
+    """
+    n = sol.n_passengers
+    pool = _all_passengers(sol, n)
+    if not pool:
+        return sol, []
+    k = min(k, len(pool))
+    pax = instance.passengers.set_index("id")
+
+    seed_pid = int(rng.choice(pool))
+    seed_row = pax.loc[seed_pid]
+    seed_pcoord = (float(seed_row["pickup_lat"]), float(seed_row["pickup_lon"]))
+    seed_dcoord = (float(seed_row["delivery_lat"]), float(seed_row["delivery_lon"]))
+    seed_e, _ = instance.effective_pickup_window(seed_pid)
+    seed_cat = int(seed_row["priority"])
+
+    scores: list[tuple[float, int]] = []
+    for pid in pool:
+        if pid == seed_pid:
+            continue
+        row = pax.loc[pid]
+        pcoord = (float(row["pickup_lat"]), float(row["pickup_lon"]))
+        dcoord = (float(row["delivery_lat"]), float(row["delivery_lon"]))
+        e_pid, _ = instance.effective_pickup_window(int(pid))
+        cat = int(row["priority"])
+
+        d_pp = instance.distance(seed_pcoord, pcoord)
+        d_dd = instance.distance(seed_dcoord, dcoord)
+        time_diff = abs(seed_e - e_pid)
+        cat_diff = abs(seed_cat - cat)
+
+        score = (
+            0.15 * d_pp / 1000.0
+            + 0.60 * d_dd / 1000.0
+            + 0.15 * time_diff / 600.0
+            + 0.10 * cat_diff
+        )
+        scores.append((score, pid))
+
+    scores.sort(key=lambda x: x[0])
+    chosen = [seed_pid, *(int(pid) for _s, pid in scores[: k - 1])]
+    return _remove_passengers_from_solution(sol, chosen, n), chosen
+
+
 # Registry
 DESTROY_OPERATORS: dict[str, DestroyFn] = {
     "random": random_removal,
     "worst": worst_removal,
     "related": related_removal,
+    "delivery_cluster": delivery_cluster_removal,
     "load_violation": load_violation_removal,
     "time_based": time_based_removal,
+    "ride_time": ride_time_removal,
     "category_violation": category_violation_removal,
     "route": route_removal,
 }

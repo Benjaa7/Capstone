@@ -1,7 +1,16 @@
 Este capítulo describe el entorno tecnológico, la arquitectura del proyecto y las decisiones de diseño adoptadas durante la implementación del modelo TD-HDARP.
 
-\section{Entorno y stack tecnológico}
+\subsection{Entorno, \textit{Stack} Tecnológico y Arquitectura del Proyecto}
 
+La implementación se desarrolló íntegramente en Python 3.11. Las dependencias principales son \textbf{Gurobi 10.0} con \textbf{gurobipy} como solucionador exacto para el MILP, \textbf{XGBoost 2.0} para la predicción de tiempos de viaje, y pandas/openpyxl para la carga de datos operacionales. \textbf{numpy} y \textbf{scikit-learn} se emplean para álgebra matricial y métricas de evaluación respectivamente.
+
+La elección de Gurobi se fundamenta en su rendimiento y eficiencia computacional superior en problemas de optimización combinatoria. Su utilización resulta idónea debido a su capacidad para garantizar exactitud matemática y convergencia global mediante avanzados algoritmos de \textit{Branch-and-Cut}, lo cual se complementa con el beneficio de contar con licencias académicas completas que eliminan cualquier restricción de tamaño sobre el volumen de variables y restricciones a evaluar. Asimismo, su integración mediante la API nativa \textit{gurobipy} permite estructurar una arquitectura fluida y unificada que optimiza la gestión de memoria y agiliza el traspaso de matrices numéricas masivas entre la componente predictiva y los módulos prescriptivos.
+
+
+
+El resto del \textit{stack} cumple roles acotados y complementarios. \textbf{pandas} y \textbf{openpyxl} cargan y estructuran los datos operacionales desde los archivos Excel/CSV (instancias, ventanas de tiempo, restricciones sindicales y matrices horarias). \textbf{numpy} provee el álgebra vectorial para el cálculo de distancias y la inferencia en lote del predictor. \textbf{scikit-learn} aporta las métricas de evaluación (MAE, RMSE, $R^2$) y las utilidades de partición temporal para validar el modelo XGBoost. La integración es directa: los \textit{DataFrames} de pandas alimentan tanto la construcción de la instancia (\texttt{src/data/}) como el entrenamiento del predictor (\texttt{src/predictive/}), y los arreglos de numpy son el formato común que se traspasa entre la componente predictiva y la prescriptiva, manteniendo el \textit{lookup} de tiempos en $O(1)$.
+
+\begin{comment}
 La implementación se desarrolló íntegramente en Python 3.11, organizada como un paquete modular en \texttt{src/}. Las dependencias principales son:
 
 \begin{itemize}
@@ -12,9 +21,11 @@ La implementación se desarrolló íntegramente en Python 3.11, organizada como 
     \item \textbf{numpy}: álgebra matricial y cálculo de distancias.
     \item \textbf{scikit-learn}: métricas de evaluación y utilidades de validación cruzada.
 \end{itemize}
+\end{comment}
 
-\section{Arquitectura del proyecto}
+El repositorio se organiza en cinco módulos principales: carga de datos y construcción de la instancia (\texttt{src/data/}), formulación MILP (\texttt{src/milp/}), motor ALNS con operadores destroy/repair \texttt{src/alns/}, modelo predictivo XGBoost (\texttt{src/predictive/}) y heurística miope como línea base \texttt{src/baselines/}. Scripts de ejecución, pruebas unitarias y resultados serializados se almacenan en \texttt{scripts/}, \texttt{tests/} y \texttt{results/} respectivamente.
 
+\begin{comment}
 El repositorio se organiza en los siguientes módulos:
 
 \begin{itemize}
@@ -27,79 +38,78 @@ El repositorio se organiza en los siguientes módulos:
     \item \texttt{tests/}: suite de pruebas unitarias (pytest).
     \item \texttt{results/}: soluciones serializadas en JSON y modelo XGBoost.
 \end{itemize}
+\end{comment}
 
-\section{Implementación del MILP}
+\subsection{Implementación del MILP}
 
 La clase \texttt{TDHDARPModel} recibe una instancia \texttt{Instance} y construye el modelo Gurobi con las variables $x_{ijk}, y_k, B_{ik}, L_{ik}, u_{rk}$ y las restricciones \eqref{eq:r1}–\eqref{eq:r14} de la Sección~\ref{sec:milp}. Las decisiones de implementación más relevantes son:
 
 \begin{enumerate}
-    \item \textbf{Big-M por arco}: en lugar de un Big-M global, se calcula $M_{ij} = \min(\text{Global}, l_i + s_i + \tau_{ij} - e_j)$ para las restricciones de tiempo, y $M = Q_k + 1$ para las de carga. Esto aprieta la relajación LP y reduce el tiempo de presolve de Gurobi.
+    \item \textbf{Big-M por arco}: en lugar de un Big-M global, se calcula $M_{ij} = \min(\text{Global}, l_i + s_i + \tau_{ij} - e_j)$ para las restricciones de tiempo, y $M = Q_k + 1$ para las de carga. Esto aprieta la relajación LP y reduce el tiempo de \textit{presolve de Gurobi}.
     \item \textbf{Relajación de \textit{pickup\_from}}: para los pasajeros cuyo horario de recogida preferido no permite llegar a tiempo con viaje directo, se relaja $e_i$ al mínimo factible. Esta situación afectó al 50\% de los pasajeros del Caso Base (15/30), lo que confirma que \textit{pickup\_from} es una preferencia informativa, no una restricción dura.
-    \item \textbf{Warm-start con miope}: antes de llamar a \texttt{model.optimize()}, se inicializan las variables con la solución miope. Esto le da a Gurobi un incumbente desde el inicio, acortando el tiempo de búsqueda.
+    \item \textbf{\textit{Warm-start} con miope}: antes de llamar a \texttt{model.optimize()}, se inicializan las variables con la solución miope. Esto le da a Gurobi un incumbente desde el inicio, acortando el tiempo de búsqueda.
     \item \textbf{Simetría}: para vehículos del mismo tipo, se agrega $y_{k+1} \leq y_k$, reduciendo el espacio de búsqueda simétrico.
 \end{enumerate}
 
-\section{Implementación del ALNS}
+%\subsection{Implementación del ALNS}
 
-\subsection{Solución inicial}
-Se utiliza la heurística constructiva de \cite{Pilati2025}: ordenar pasajeros por $e_i$ ascendente, sembrar $K = \lceil n / Q_C \rceil$ rutas con un pasajero cada una, e insertar los restantes minimizando una de cuatro métricas de distancia seleccionada aleatoriamente por pasajero.
+%\subsection{Solución inicial}
+%Se utiliza la heurística constructiva de \cite{Pilati2025}: ordenar pasajeros por $e_i$ ascendente, sembrar $K = \lceil n / Q_C \rceil$ rutas con un pasajero cada una, e insertar los restantes minimizando una de cuatro métricas de distancia seleccionada aleatoriamente por pasajero.
 
-\subsection{Operadores y rendimiento}
-Los siete operadores de destrucción y cinco de reparación se detallan en la Tabla~\ref{tab:operadores} del Apéndice. Para instancias grandes ($n > 100$ pasajeros), los operadores Regret-2/3 se desactivan automáticamente para mantener las iteraciones bajo 1 segundo, alcanzando $\sim$18 iters/s sobre la instancia AM completa.
+\subsubsection{Implementación del ALNS: Solución Inicial, Operadores y Rendimiento}
+Se utiliza la heurística constructiva descrita en la Sección \ref{sec:solinicial} junto con los operadores de destrucción y reparación. Para instancias grandes (n $\>$ 100 pasajeros), los operadores Regret-2/3 se desactivan automáticamente. El motor completo alcanza $\thicksim$0,84 iters/s ($\approx$3.000 iteraciones en 1 hora, tiempo medio de 572 ms/iteración) sobre la instancia AM de 620 pasajeros.
 
-\section{Modelo predictivo de tiempos de viaje (XGBoost)}
+%instancias grandes ($n > 100$ pasajeros), los operadores Regret-2/3 se desactivan automáticamente. El motor completo alcanza $\sim$0{,}84 iters/s ($\approx$3{.}000 iteraciones en 1 hora, tiempo medio de 572 ms/iteración) sobre la instancia AM de 620 pasajeros, con la evaluación completa de las $\sim$240 rutas por iteración incluida.
 
-\subsection{Datos de entrenamiento}
-Se utilizaron las 15.000 observaciones de \texttt{real\_times\_sample.csv}, filtrando los percentiles 5–95 de \texttt{real\_time} para eliminar registros anómalos (tiempos mínimos de 6 s y máximos de 5.881 s). La muestra limpia contiene 13.510 viajes.
+\subsection{Elección de XGBoost}
+La selección de XGBoost para estimar la corrección multiplicativa del tiempo de viaje ($\log(t_{\text{real}}/t_{\text{proveedor}})$) se justifica mediante un análisis comparativo de desempeño y eficiencia computacional frente a las alternativas tradicionales.
 
-\subsection{Ingeniería de características}
-\begin{table}[h]
-\centering
-\caption{Características del modelo XGBoost}
-\vspace{0.5em}
-\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l p{8cm} @{}}
-\toprule
-\textbf{Característica} & \textbf{Descripción} \\ \midrule
-\texttt{haversine\_km} & Distancia haversine en kilómetros (proxy de longitud de ruta) \\
-\texttt{delta\_lat, delta\_lon} & Diferencias de coordenadas (dirección del viaje) \\
-\texttt{orig\_lat/lon, dest\_lat/lon} & Coordenadas absolutas \\
-\texttt{hour\_sin/cos} & Codificación cíclica de la hora del día \\
-\texttt{dow\_sin/cos} & Codificación cíclica del día de la semana \\
-\texttt{predicted\_time} & Estimación del proveedor (señal de línea base) \\ \bottomrule
-\end{tabular*}
-\end{table}
+En primer lugar, con respecto a una regresión lineal, las fluctuaciones de la congestión vial muestran comportamientos altamente no lineales y discontinuos en función de las coordenadas espaciales y las variables temporales cíclicas, dinámicas que un enfoque lineal es incapaz de capturar sin incurrir en una compleja ingeniería de características polinomiales de alto grado. 
 
-\subsection{Variable objetivo y ajuste del dominio}
-Un análisis preliminar reveló que los viajes del conjunto de entrenamiento tienen una distancia haversine promedio de 4,06 km, mientras que los viajes del problema AM tienen una media de 16,6 km. Entrenar un modelo que prediga el tiempo absoluto generaría extrapolaciones incorrectas para viajes largos.
+Por otra parte, frente a Random Forest, el aprendizaje secuencial mediante el aumento de gradiente de XGBoost permite corregir de forma iterativa los errores residuales incorporando regularización explícita ($\Omega(f)$), lo cual reduce de manera controlada el sobreajuste provocado por el ruido de los registros GPS basales. Asimismo, su arquitectura optimizada proporciona una velocidad de inferencia en lote (\textit{batch prediction}) críticamente superior, hito indispensable para computar eficientemente las $409.600$ combinaciones de origen-destino requeridas en cada franja horaria por el ALNS. 
 
-Para resolver esto, el modelo se entrena sobre la variable $\log(t_{\text{real}} / t_{\text{proveedor}})$: la corrección multiplicativa al tiempo del proveedor. En el conjunto de entrenamiento, esta razón tiene media 0,994 y desviación estándar 0,242, por lo que la predicción del modelo representa una corrección modesta y bien acotada al tiempo ya estimado por el proveedor.
+Finalmente, en comparación con las redes neuronales, los modelos basados en árboles de decisión superan sistemáticamente a las estructuras de \textit{Deep Learning} cuando se trabaja con datos tabulares y variables pre-procesadas, evitando la exhaustiva calibración de hiperparámetros y la dependencia de hardware especializado (GPUs) mediante la explotación de una ejecución paralelizada nativa en CPU que optimiza el pipeline computacional del proyecto.
+\subsubsection{Datos de Entrenamiento}
+Se utilizaron las 15.000 observaciones de \texttt{real\_times\_sample.csv}, filtrando los percentiles 5–95 de \texttt{real\_time} para eliminar registros anómalos. La muestra limpia contiene 13.510 viajes.
+%(tiempos mínimos de 6 s y máximos de 5.881 s)
 
-\subsection{Métricas de evaluación}
-La validación se realizó con una partición temporal 80/20 (primeros 10.808 viajes para entrenamiento, últimos 2.702 para prueba):
 
-\begin{table}[h]
-\centering
-\caption{Métricas del modelo XGBoost en hold-out}
-\vspace{0.5em}
-\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r @{}}
-\toprule
-\textbf{Métrica} & \textbf{Valor} \\ \midrule
-MAE (sobre \texttt{real\_time}) & 88,6 s (1,48 min) \\
-RMSE (sobre \texttt{real\_time}) & 124,2 s (2,07 min) \\
-$R^2$ (sobre $\log$-ratio) & 0,154 \\ \bottomrule
-\end{tabular*}
-\end{table}
+\subsubsection{Ingeniería de características}
+Las características utilizadas se describen en la Tabla~\ref{tab:caractboost} del Apéndice. En síntesis, el modelo combina señales geométricas (distancia haversine, diferencias de coordenadas, coordenadas absolutas), temporales codificadas cíclicamente (hora del día, día de la semana) y la estimación base del proveedor como \textit{anchor}.
 
-El $R^2$ bajo sobre el log-ratio indica que el proveedor de tiempos ya es un predictor muy preciso en promedio, y XGBoost aporta solo una corrección marginal. Esto constituye una limitación explícita del componente TD del modelo.
+\paragraph{¿Por qué distancia haversine?} Se emplea la distancia \textit{haversine} (de círculo máximo sobre la esfera terrestre) como descriptor geométrico de la separación origen--destino por tres razones. \textbf{Primero}, es la métrica adecuada para coordenadas geográficas de latitud/longitud: la distancia euclidiana sobre grados se distorsiona con la latitud y la distancia \textit{Manhattan} no tiene sentido sobre una superficie curva. \textbf{Segundo}, es determinista, de forma cerrada y costo $O(1)$, sin requerir llamadas a una API de ruteo —algo crítico al evaluar las $409\,600$ combinaciones origen--destino por franja horaria—. \textbf{Tercero}, haversine actúa únicamente como \textit{feature} de entrada del modelo XGBoost (un proxy de la longitud del viaje), \emph{no} como la distancia de ruteo del costo operacional: esta última, $d_{ij}$, se toma directamente de las matrices del proveedor en metros (distancia real por la red vial). En consecuencia, haversine solo necesita aportar la señal de \textquotedblleft qué tan lejos\textquotedblright{} en línea recta, que el modelo combina con la hora y la estimación del proveedor para predecir el tiempo de viaje.
 
-\subsection{Integración eficiente con el ALNS}
-Para que la componente TD no incremente el costo por iteración, se implementó un pre-cómputo en lote (\textit{batch}) al inicio del run:
+\subsubsection{Variable Objetivo y Ajuste del Dominio}
+Un análisis preliminar reveló que los viajes del conjunto de entrenamiento tienen una distancia haversine promedio de 4,06 km, mientras que los viajes del problema AM tienen una media de 16,6 km. Para evitar extrapolaciones incorrectas, el modelo se entrena sobre la variable $log(t\_real/t\_proveedor)$: la corrección multiplicativa al tiempo del proveedor. En el conjunto de entrenamiento, esta razón tiene media 0,994 y desviación estándar 0,242.
+
+
+
+%Para resolver esto, el modelo se entrena sobre la variable $\log(t_{\text{real}} / t_{\text{proveedor}})$: la corrección multiplicativa al tiempo del proveedor. En el conjunto de entrenamiento, esta razón tiene media 0,994 y desviación estándar 0,242, por lo que la predicción del modelo representa una corrección modesta y bien acotada al tiempo ya estimado por el proveedor.
+
+\subsubsection{Métricas de Evaluación}
+
+La validación \ref{tab:metricxgboost} se realizó con una partición temporal 80/20 (primeros 10.808 viajes para entrenamiento, últimos 2.702 para prueba). Los resultados (MAE, RMSE y R²) se reportan en la Sección 8.2 junto al análisis de su implicancia en el modelo.
+
+%La métricas consideradas para la validación en hold-out y sus valores se encuentran en \ref{tab:metricxgboost}. El $R^2$ bajo sobre el log-ratio indica que el proveedor de tiempos ya es un predictor muy preciso en promedio, y XGBoost aporta solo una corrección marginal. Esto constituye una limitación explícita del componente TD del modelo.
+
+\subsection{Integración Eficiente con el ALNS}
+Para que la componente TD no incremente el costo por iteración, se implementó un pre-cómputo en lote (\textit{batch}) al inicio del \textit{run}:
 
 \begin{enumerate}
     \item \texttt{Instance.use\_xgboost\_batch()} itera sobre cada franja horaria disponible (04h, 05h, 06h para AM).
-    \item Para cada franja, construye un DataFrame con los 409.600 pares OD de la matriz.
+    \item Para cada franja, construye un \textit{DataFrame} con los 409.600 pares OD de la matriz.
     \item Realiza inferencia en lote con XGBoost (predicción de $\log$-ratio para todos los pares simultáneamente): $\approx$2,5 s por franja horaria, $\approx$10 s total.
     \item Almacena los tiempos corregidos en el mismo dict de lookup que las matrices originales.
 \end{enumerate}
 
-Tras el pre-cómputo, \texttt{tau(orig, dest, t)} sigue siendo una búsqueda de diccionario $O(1)$ — idéntica en costo a la versión estática. Las $\sim$275.000 llamadas/segundo observadas en los benchmarks confirman que la integración TD no introduce regresiones de rendimiento.
+Tras el pre-cómputo, \texttt{tau(orig, dest, t)} sigue siendo una búsqueda de diccionario $O(1)$ — idéntica en costo a la versión estática. Las $\sim$275.000 llamadas/segundo observadas en los \textit{benchmarks} confirman que la integración TD no introduce regresiones de rendimiento.
+
+
+
+\textcolor{green}{ENFOCARSE DE AQUÍ HACIA ABAJO PARA ESTA ULTIMA ENTREGA}
+
+\begin{itemize}
+    \item Tiempo de ejecucion
+    \item GAP obtenido
+    \item Escoger qué relajar/restringir y qué no
+\end{itemize}

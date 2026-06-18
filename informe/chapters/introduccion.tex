@@ -1,6 +1,21 @@
-\section{Resumen del Caso de Estudio}
+\subsection{Resumen del Problema}
 
-El caso se centra en el transporte diario (domicilio-trabajo o viceversa) de profesionales de la salud en turnos AM y PM en Santiago de Chile. El área de logística de la empresa de transporte debe diseñar rutas óptimas considerando los nodos origen--destino de cada profesional y sus horarios de turno.
+%El caso se centra en el transporte diario (domicilio-trabajo o viceversa) de profesionales de la salud en turnos AM y PM en Santiago de Chile. El área de logística de la empresa de transporte debe diseñar rutas óptimas considerando los nodos origen--destino de cada profesional y sus horarios de turno.
+\textcolor{red}{es necesaria esta seccion considerando que esta el resumen ejecutivo?}
+El presente proyecto aborda el desafío estratégico de optimizar el transporte logístico de una empresa prestadora de servicios de salud en Santiago de Chile. El problema se clasifica técnicamente como un \textit{Time-Dependent Heterogeneous Dial-a-Ride Problem} (TD-HDARP) y busca minimizar los costos operacionales de la flota. 
+
+
+%El presente proyecto aborda el desafío logístico de una empresa prestadora de servicios de salud en Santiago de Chile, centrada en la planificación diaria del transporte de más de 960 profesionales hacia y desde sus centros médicos. El problema se define técnicamente como un \textit{Time-Dependent Heterogeneous Dial-a-Ride Problem} (TD-HDARP), cuya complejidad radica en la integración de ventanas de tiempo estrictas, una flota de vehículos variada, y restricciones sindicales de compatibilidad entre pasajeros.
+
+%La metodología propuesta consiste en una arquitectura de solución híbrida: un modelo de \textit{Machine Learning (XGBoost)} para capturar la variabilidad del tráfico urbano, y la metaheurística \textit{Adaptive Large Neighborhood Search (ALNS)} para la optimización de rutas. El resultado final será un XXXXXX desarrollado en \textit{Python}, que automatiza la planificación y mejora indicadores clave como costos operacionales, ocupación de flota y puntualidad, en un máximo de una hora. El impacto del proyecto trasciende la eficiencia económica, asegurando la continuidad asistencial de los recintos de salud y mejorando el bienestar laboral de los profesionales al reducir su carga logística y mental.
+
+
+Para resolverlo, se propone una arquitectura de solución híbrida: un modelo predictivo (XGBoost) para internalizar la volatilidad del tráfico urbano, y una metaheurística de optimización (ALNS) para el ruteo. El resultado final es \textcolor{red}{lo que entregue el código... un .txt?}... %automatizado en Python, diseñado para garantizar un nivel de servicio de alta calidad.
+
+
+\textcolor{red}{agregar igual lo del GAP cuando este...}
+
+
 
 
 
@@ -36,7 +51,7 @@ El caso se centra en el transporte diario (domicilio-trabajo o viceversa) de pro
 
 
 
-\section{Relevancia Práctica e Impacto Real}
+\subsection{Relevancia Práctica e Impacto Real}
 
 La resolución de este problema logístico trasciende la optimización matemática de rutas. Representa una decisión estratégica que fortalece directamente la propuesta de valor y competitividad de la empresa a través de tres dimensiones fundamentales:
 
@@ -50,12 +65,16 @@ La resolución de este problema logístico trasciende la optimización matemáti
     
     \item \textbf{Bienestar laboral y retención de talento:} El cumplimiento riguroso de las normativas sindicales respecto a los tiempos de viaje no es solo una restricción del modelo, sino una herramienta de cuidado al trabajador. Optimizar el traslado disminuye significativamente la carga mental y el estrés de los profesionales de la salud. Esto se traduce en un mejor clima laboral, fortaleciendo la reputación institucional y posicionando a la empresa como un lugar atractivo para retener talento clave.
     
-    \item \textbf{Sostenibilidad y eficiencia corporativa:} Desde una perspectiva organizacional, consolidar los viajes compartidos de manera eficiente permite cuidar el presupuesto al reducir costos operacionales innecesarios. Paralelamente, esta eficiencia alinea a la empresa con sus objetivos de responsabilidad social y ambiental, ya que una menor cantidad de vehículos en tránsito contribuye activamente a la reducción de la huella de carbono y alivia la congestión del tráfico urbano en Santiago.
+    \item \textbf{Sostenibilidad y eficiencia corporativa:} Desde una perspectiva organizacional, consolidar los viajes compartidos de manera eficiente permite cuidar el presupuesto al reducir costos operacionales innecesarios. Paralelamente, esta eficiencia operativa alinea a la empresa con objetivos de responsabilidad social y ambiental al optimizar el uso de la flota vehicular disponible.
+
+
+    
 \end{itemize}
 
 
-\section{Propuesta}
-Para materializar este valor, se propone el desarrollo de un \textbf{Sistema de Soporte a la Toma de Decisiones (DSS)} programado en Python. Esta herramienta operará como un \textit{pipeline integral} que procesará automáticamente las solicitudes de viaje, incorporando un modelo predictivo de tráfico y una metaheurística de ruteo (ALNS) para generar hojas de ruta óptimas en una hora o menos. Con esto, se ofrece una solución técnica que automatiza y profesionaliza la planificación diaria de la flota.
+\subsection{Propuesta}
+Para materializar este valor, se propone el desarrollo de un \textcolor{red}{XXXXXXXXXXXXXX}
+ programado en \textit{Python}. Esta herramienta operará como un \textit{pipeline integral} que procesará automáticamente las solicitudes de viaje, incorporando un modelo predictivo de tráfico y una metaheurística de ruteo (ALNS) para generar hojas de ruta óptimas en una hora o menos. Con esto, se ofrece una solución técnica que automatiza y profesionaliza la planificación diaria de la flota.
 
 
 

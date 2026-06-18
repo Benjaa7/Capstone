@@ -1,8 +1,5 @@
 """ALNS main loop.
 
-Orchestrates the destroy/repair iterations following the algorithm in
-Section 4.5 of ``informe/chapters/metodologia.tex`` and Pilati et al. (2025):
-
 * Initial solution from :func:`construct_initial_solution`.
 * Each iteration: roulette-select (destroy, repair); apply; update weights
   with σ₁, σ₂, σ₃; update penalty weights via ``WeightTracker``; accept the
@@ -20,7 +17,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from src.alns.adaptive import AdaptiveParams, RouletteWheel
-from src.alns.construct import FleetPool, construct_initial_solution
+from src.alns.construct import FleetPool, construct_initial_solution, construct_regret_k_solution
 from src.alns.destroy import DESTROY_OPERATORS
 from src.alns.evaluation import (
     Violations,
@@ -29,6 +26,7 @@ from src.alns.evaluation import (
     penalised_score,
     refresh_solution_metrics,
 )
+from src.alns.localsearch import local_search as ls_local_search
 from src.alns.repair import FAST_REPAIR_OPERATORS, REPAIR_OPERATORS
 from src.alns.solution import Solution
 from src.data.instance import Instance
@@ -49,6 +47,26 @@ class ALNSConfig:
     log_every: int = 200  # iterations between progress prints
     verbose: bool = True
     initial: Solution | None = None  # use as starting point (e.g., miope)
+    r_tolerance: float | None = 0.0  # max ride-time excess (s) admissible for an
+    # incumbent. 0.0 (default) => STRICT feasibility; >0 => relaxed (sensitivity);
+    # None => legacy behaviour (3600s for TD, 300s for static).
+    local_search: bool = False  # apply intra-route Or-opt after each repair
+    ls_only_violated: bool = True  # restrict the LS to routes with violations
+    # Constructor for the initial solution when config.initial is None.
+    # "miope"   → greedy feasible warm-start (default, recommended for AM).
+    # "regret2" → regret-2 insertion from empty solution (recommended for PM).
+    # "regret3" → regret-3 insertion from empty solution.
+    # "pilati"  → Pilati randomized constructor (experimental, often infeasible).
+    constructor: str = "miope"
+    # Simulated Annealing acceptance for the reference solution.
+    # T_start = sa_t_ratio * initial_penalised_score; cools geometrically each iter.
+    sa_enabled: bool = True
+    sa_t_ratio: float = 0.005   # initial temperature as fraction of starting score
+    sa_alpha: float = 0.9997    # geometric cooling factor per iteration
+    # Repair operator pool: by default only fast operators (no regret) for n>100.
+    # Set True to force regret2/regret3 regardless of instance size — recommended
+    # for PM where consolidation quality matters more than iteration throughput.
+    use_regret_repair: bool = False
 
 
 @dataclass
@@ -67,22 +85,41 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
     config = config or ALNSConfig()
     rng = np.random.default_rng(config.seed)
 
-    # 1. Initial solution.
+    # Ride-time tolerance for incumbent acceptance.
+    #   - 0.0 (default): STRICT feasibility — only fully feasible solutions can
+    #     become incumbents (results of the main model never relax constraints).
+    #   - >0: relaxed — tolerate up to r_tol seconds of ride-time excess
+    #     (reserved for the sensitivity analysis).
+    #   - None: legacy behaviour (3600s for TD, 300s for the static case).
+    if config.r_tolerance is None:
+        r_tol = 3600.0 if getattr(instance, "is_time_dependent", False) else 300.0
+    else:
+        r_tol = float(config.r_tolerance)
+
+    # 1. Initial solution — choose constructor based on config.constructor.
     if config.initial is not None:
         sol = copy.deepcopy(config.initial)
-    else:
+    elif config.constructor == "regret2":
+        sol = construct_regret_k_solution(instance, k_regret=2, fleet=config.fleet, seed=config.seed)
+    elif config.constructor == "regret3":
+        sol = construct_regret_k_solution(instance, k_regret=3, fleet=config.fleet, seed=config.seed)
+    elif config.constructor == "pilati":
+        sol = construct_initial_solution(instance, fleet=config.fleet, seed=config.seed)
+    else:  # "miope" (default): caller passes initial=miope_sol via config.initial
+        # If no initial was provided and constructor=="miope", fall back to Pilati
+        # (shouldn't happen in practice — scripts always supply the miope solution).
         sol = construct_initial_solution(instance, fleet=config.fleet, seed=config.seed)
     refresh_solution_metrics(sol, instance)
     cost, viol = evaluate_solution(sol, instance)
     weights = WeightTracker(rng=np.random.default_rng(config.seed + 1))
     score = penalised_score(cost, viol, weights)
 
-    # Accept the initial solution as incumbent if feasible OR near-feasible
-    # (total violation magnitude < 300s, i.e. < 5 minutes across all routes).
-    # This handles small tau-discrepancies between the MIOPE's static estimates
-    # and the evaluator's average-lookup on the Caso Base.
+    # Accept the initial solution as incumbent only if it is (near-)feasible.
+    # With r_tol = 0.0 (default) this reduces to STRICT feasibility. Capacity (q),
+    # advance (d), window (t) and union (u) violations are never acceptable
+    # regardless of r_tol.
     _near_feasible = viol.is_clean() or (
-        viol.q < 1e-6 and viol.r < 300.0 and viol.d < 1e-6
+        viol.q < 1e-6 and viol.r <= r_tol and viol.d < 1e-6
         and viol.t < 1e-6 and viol.u < 1e-6
     )
     best_sol = copy.deepcopy(sol) if _near_feasible else None
@@ -90,15 +127,25 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
     reference_sol = sol
     reference_score = score
 
+    # Fallback: la solución de menor violación vista (suma q+r+d+t+u, luego costo).
+    # Solo se usa para reportar si NUNCA se encuentra un incumbente estrictamente
+    # factible, de modo que la corrida estricta siempre entregue una solución usable.
+    def _vsum(v: Violations) -> float:
+        return v.q + v.r + v.d + v.t + v.u
+    fallback_sol = copy.deepcopy(sol)
+    fallback_key = (_vsum(viol), cost)
+
     # 2. Pre-warm instance caches so first iteration doesn't pay build cost.
     instance._ensure_avg_lookup()
     _ = instance.solo_passenger_ids
     for _, row in instance.passengers.iterrows():
         instance.effective_pickup_window(int(row["id"]))
 
-    # 3. Roulettes — use fast (no regret) operators for large instances.
+    # 3. Roulettes — use fast (no regret) operators for large instances unless
+    # use_regret_repair is explicitly requested (recommended for PM).
     destroy_names = list(DESTROY_OPERATORS.keys())
-    _repair_pool = FAST_REPAIR_OPERATORS if instance.n_passengers() > 100 else REPAIR_OPERATORS
+    _use_full_repair = config.use_regret_repair or instance.n_passengers() <= 100
+    _repair_pool = REPAIR_OPERATORS if _use_full_repair else FAST_REPAIR_OPERATORS
     repair_names = list(_repair_pool.keys())
     destroy_rw = RouletteWheel(destroy_names, params=config.adaptive, rng=np.random.default_rng(config.seed + 2))
     repair_rw = RouletteWheel(repair_names, params=config.adaptive, rng=np.random.default_rng(config.seed + 3))
@@ -107,6 +154,9 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
     iters_since_improve = 0
     started = time.perf_counter()
     iteration = 0
+
+    # SA temperature: start at sa_t_ratio * initial score, cool geometrically.
+    _sa_T0 = config.sa_t_ratio * max(abs(score), 1.0) if config.sa_enabled else 0.0
 
     while iteration < config.max_iter:
         elapsed = time.perf_counter() - started
@@ -118,11 +168,20 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
         d_op = DESTROY_OPERATORS[d_name]
         r_op = _repair_pool[r_name]
 
-        k = int(rng.integers(config.k_min, config.k_max + 1))
+        # Adaptive k: increase perturbation size when search is stagnating.
+        k_base = int(rng.integers(config.k_min, config.k_max + 1))
+        if iters_since_improve > config.t_last // 2:
+            k = min(k_base * 2, max(config.k_max, 12))
+        else:
+            k = k_base
 
         try:
             partial, removed = d_op(reference_sol, k, rng, instance)
             candidate = r_op(partial, removed, rng, instance, weights)
+            if config.local_search:
+                candidate = ls_local_search(
+                    candidate, instance, weights, only_violated=config.ls_only_violated
+                )
         except Exception as exc:
             import traceback
             print(f"[iter {iteration}] operator {d_name}/{r_name} EXCEPTION: {exc}", flush=True)
@@ -138,9 +197,15 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
         cand_cost, cand_viol = evaluate_solution(candidate, instance)
         cand_score = penalised_score(cand_cost, cand_viol, weights)
 
-        # Acceptance logic.
+        # Track the least-violating solution as a strict-mode fallback.
+        cand_key = (_vsum(cand_viol), cand_cost)
+        if cand_key < fallback_key:
+            fallback_sol = copy.deepcopy(candidate)
+            fallback_key = cand_key
+
+        # Acceptance logic. r_tol = 0.0 (default) => strict feasibility.
         _cand_near_feas = cand_viol.is_clean() or (
-            cand_viol.q < 1e-6 and cand_viol.r < 300.0 and cand_viol.d < 1e-6
+            cand_viol.q < 1e-6 and cand_viol.r <= r_tol and cand_viol.d < 1e-6
             and cand_viol.t < 1e-6 and cand_viol.u < 1e-6
         )
         improved_global = _cand_near_feas and cand_cost < best_score - 1e-6
@@ -161,8 +226,23 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
             repair_rw.reward_reference(r_name)
             iters_since_improve = 0
         else:
-            destroy_rw.reward_other(d_name)
-            repair_rw.reward_other(r_name)
+            # Simulated Annealing acceptance: accept worsening reference with
+            # probability exp(-Δ/T).  Helps escape local optima, especially
+            # when no feasible solution has been found yet (PM scenario).
+            _sa_accepted = False
+            if config.sa_enabled and _sa_T0 > 0.0:
+                _T = _sa_T0 * (config.sa_alpha ** iteration)
+                _delta = cand_score - reference_score
+                if _delta > 0 and _T > 1e-10:
+                    if rng.uniform() < np.exp(-_delta / _T):
+                        reference_sol = candidate
+                        reference_score = cand_score
+                        destroy_rw.reward_reference(d_name)
+                        repair_rw.reward_reference(r_name)
+                        _sa_accepted = True
+            if not _sa_accepted:
+                destroy_rw.reward_other(d_name)
+                repair_rw.reward_other(r_name)
             iters_since_improve += 1
 
         # Forced diversification: stuck for t_last iterations. If a feasible
@@ -211,15 +291,21 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
     elapsed_total = time.perf_counter() - started
 
     if best_sol is None:
-        # No feasible solution found. Return the reference (likely infeasible).
+        # No strictly-feasible incumbent found: report the least-violating solution
+        # seen (fallback), con su residuo declarado de forma transparente.
+        refresh_solution_metrics(fallback_sol, instance)
         result = ALNSResult(
-            best=reference_sol,
+            best=fallback_sol,
             best_score=float("inf"),
             cost_history=cost_history,
             iterations=iteration,
             runtime_s=elapsed_total,
             metadata={
                 "feasible_found": False,
+                "r_tolerance": r_tol,
+                "strict_feasible": r_tol <= 0.0,
+                "fallback_violation_sum": fallback_key[0],
+                "fallback_cost": fallback_key[1],
                 "destroy_weights": destroy_rw.weights(),
                 "repair_weights": repair_rw.weights(),
             },
@@ -233,6 +319,8 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
             runtime_s=elapsed_total,
             metadata={
                 "feasible_found": True,
+                "r_tolerance": r_tol,
+                "strict_feasible": r_tol <= 0.0,
                 "destroy_weights": destroy_rw.weights(),
                 "repair_weights": repair_rw.weights(),
             },

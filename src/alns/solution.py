@@ -1,10 +1,10 @@
-"""Solution data structures shared by the MILP and ALNS solvers.
+"""Estructura de datos compartida por los solvers MILP y ALNS.
 
-A :class:`Solution` represents a complete assignment of passengers to
-vehicles, with the corresponding routes, service start times and loads. Both
-the MILP solver (:mod:`src.milp.td_hdarp`) and the ALNS engine
-(:mod:`src.alns.engine`) produce instances of this class so KPIs and
-visualizations can be computed uniformly.
+Una :class:`Solution` representa una asignación completa de pasajeros a
+vehículos, con las rutas, tiempos de servicio y cargas correspondientes. Ambos
+el solver MILP (:mod:`src.milp.td_hdarp`) y el motor ALNS
+(:mod:`src.alns.engine`) producen instancias de esta clase para que se puedan
+calcular uniformemente los KPIs y las visualizaciones.
 """
 
 from __future__ import annotations
@@ -17,10 +17,10 @@ from typing import Any
 
 @dataclass
 class Route:
-    """A single vehicle route in a TD-HDARP solution.
+    """Ruta individual de un vehículo en una solución TD-HDARP.
 
-    ``nodes`` uses the MILP node indexing convention:
-      0 = start depot, 1..n = pickups, n+1..2n = deliveries, 2n+1 = end depot.
+    ``nodes`` usa la convención de indexación de nodos del MILP:
+      0 = depósito inicial, 1..n = recogidas, n+1..2n = entregas, 2n+1 = depósito final.
     """
 
     vehicle_id: int
@@ -55,7 +55,7 @@ class Route:
 
 @dataclass
 class Solution:
-    """Container for a complete solution, plus solver metadata."""
+    """Contenedor para una solución completa, más metadatos del solver."""
 
     instance_label: str
     n_passengers: int

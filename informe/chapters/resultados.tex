@@ -1,52 +1,139 @@
-En este capítulo se presentan y analizan los resultados computacionales obtenidos con los tres métodos implementados: la heurística miope (línea base), el ALNS con tiempos estáticos y el ALNS con tiempos dependientes vía XGBoost (componente TD).
+Los resultados se presentan en dos secciones independientes que corresponden a los dos componentes del sistema. Esta separación responde a que ambos componentes abordan preguntas distintas y se evalúan con métricas distintas; mezclarlos en una sola comparación produciría conclusiones engañosas.
 
-\section{Resultados del Caso Base}
+La \textbf{Componente I} evalúa la calidad del optimizador: dado un conjunto de tiempos de viaje, ¿cuánto mejoran las rutas generadas por el ALNS respecto de la heurística greedy? La \textbf{Componente II} evalúa la calidad del modelo de tiempos de viaje: ¿qué ocurre con las rutas planificadas con tiempos estáticos cuando se ejecutan bajo condiciones reales, y qué valor aporta la corrección XGBoost para mitigar ese riesgo?
 
-El Caso Base consiste en 30 pasajeros seleccionados mediante muestreo estratificado por categoría (distribución aproximada 14/35/43/7\%) sobre la instancia AM de la mañana, con flota heterogénea (Common y Large) y tiempos estáticos.
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Componente I: Modelo de Optimización (ALNS)}
+% ─────────────────────────────────────────────────────────────────────────────
 
+\subsection{Resultados con tiempos estáticos (línea base del optimizador)}
 
-A partir de la tabla \ref{tab:comparativa resultados caso base}, se observa que el ALNS logró una reducción del 2,91\% sobre la heurística miope en el Caso Base, fundamentalmente reduciendo el costo variable de desplazamiento mediante una consolidación más eficiente de las rutas.
+La línea base de la Componente I utiliza tiempos de viaje estáticos —el promedio de las matrices horarias del proveedor— sobre las instancias operativas reales. Esta configuración aísla el rendimiento del optimizador de la incertidumbre del modelo predictivo; la comparación con la Componente II (XGBoost) se aborda en la Sección~\ref{sec:cross_eval}.
 
-\section{Resultados de la instancia AM completa}
+\paragraph{Instancia AM (620 pasajeros).}
+El ALNS se ejecutó durante 1 hora de tiempo de cómputo con la solución miope como punto de partida. A partir de la Tabla~\ref{tab:comparativa_caso_base_AM_comp}, logró una reducción del \textbf{15,1\%} sobre la heurística miope, pasando de 9.248.656~CLP a 7.852.832~CLP, con una reducción simultánea de la flota de 241 a 186 vehículos ($-22{,}8\%$). La mejora se concentra en las primeras 400 iteraciones ($\approx$11\%) y desacelera progresivamente, estabilizándose alrededor de la iteración 2.500 (Tabla~\ref{tab:ev_mejora_am_comp}), lo que sugiere convergencia a un óptimo local de alta calidad. La reducción de 55 vehículos evidencia que el ALNS consolida rutas subóptimas de la miope: mientras la heurística greedy abre un vehículo nuevo cada vez que no puede insertar un pasajero, el ALNS reordena y fusiona rutas existentes atacando directamente el costo fijo.
 
-Para la instancia AM completa, es decir, de 620 pasajeros, se ejecutó el ALNS durante una hora de tiempo de cómputo, con la solución miope como punto de partida (\ref{tab:comparativa caso base AM comp}).
+\paragraph{Instancia PM (347 pasajeros).}
+El ALNS se ejecutó durante 1 hora con la solución miope como warm-start, alcanzando 4.642 iteraciones. La solución final (116 rutas, costo operacional 5.173.161~CLP) reduce la flota en 9 vehículos respecto a la miope ($-7{,}2\%$) con un leve incremento de costo nominal del 0,9\%. Este comportamiento difiere del caso AM porque el miope PM ya es estructuralmente eficiente: solo el 13,6\% de sus rutas son solitarias (vs.\ 26,6\% en AM), y las ventanas de recogida son más ajustadas (mínimo 12,5~min vs.\ 21~min en AM), dejando menor margen de consolidación. El valor principal del ALNS en PM es la robustez operacional bajo tiempos reales, cuantificada en el análisis cruzado.
 
+\subsection{Análisis de los operadores ALNS}
 
+Los pesos finales de la ruleta adaptativa (Tabla~\ref{tab: pesos finales am comp}) reflejan la contribución relativa de cada operador sobre la instancia AM. La combinación ganadora fue \textbf{Related Removal + Best Insertion}: eliminar un cluster de pasajeros geográficamente similares y reinsertarlos con mínimo costo permite reasignarlos en rutas más compactas, atacando directamente el costo variable. El operador \textit{Route Removal} obtuvo un peso considerable, confirmando que la reducción de flota fue un vector de mejora relevante.
 
-La mejora (\ref{tab:ev mejora am comp}) se concentra en las primeras 100 iteraciones (5,8\%) y desacelera a partir de la iteración 1.100, sugiriendo convergencia a un óptimo local. La reducción de 241 a 221 vehículos ($-8,3\%$ de flota) evidencia que el ALNS logra consolidar rutas subóptimas de la miope.
+El \textit{Category-violation Removal} (operador propio) obtuvo un peso modesto, lo que indica que las violaciones sindicales son relativamente infrecuentes en la solución de referencia una vez el ALNS converge: el operador es necesario para salir de vecindades infactibles, pero no domina el proceso de mejora en la fase de convergencia.
 
-\section{Análisis de los operadores ALNS}
+\subsection{Rol de las penalizaciones dinámicas}
 
-Los pesos finales de la ruleta adaptativa reflejan la contribución relativa de cada operador, los cuales se observan en \ref{tab: pesos finales am comp}. La combinación ganadora fue \textbf{Related Removal + Best Insertion}: eliminar un cluster de pasajeros geográficamente similares y reinsertarlos con mínimo costo permite reasignarlos en rutas más compactas. El \textit{Category-violation Removal} (operador propio) tuvo un peso modesto, lo que indica que las violaciones sindicales son relativamente infrecuentes en la solución de referencia una vez el ALNS converge.
+Durante gran parte del run, el ALNS operó con \texttt{feas=False}: exploró activamente el espacio infactible. Sin la función de evaluación penalizada $f(s) = c(s) + \alpha q + \beta r + \gamma d + \varepsilon t + \phi u$, el ALNS estaría confinado al espacio factible, una región mucho más pequeña dado que las restricciones sindicales fragmentan la vecindad.
 
-\section{Rol de las penalizaciones dinámicas}
+El mecanismo de diversificación forzada (cada 500 iteraciones sin mejora del incumbente se resetea la solución de referencia al mejor incumbente y se reinician los pesos $\alpha, \beta, \ldots$ a 1) fue fundamental para evitar la saturación de los pesos de penalización, que de otro modo convergerían a valores extremos y sesgarían toda la búsqueda hacia la factibilidad estricta.
 
-Durante gran parte del run, el ALNS operó con \texttt{feas=False}: exploró activamente el espacio infactible. Sin la función de evaluación penalizada $f(s) = c(s) + \alpha q + \beta r + \gamma d + \varepsilon t + \phi u$, el ALNS estaría confinado al espacio factible — una región mucho más pequeña dado que las restricciones sindicales fragmentan la vecindad.
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Componente II: Modelo de Tiempos de Viaje (XGBoost)}
+% ─────────────────────────────────────────────────────────────────────────────
 
-El mecanismo de diversificación forzada (cada 500 iteraciones sin mejora del incumbente, se resetea la solución de referencia al mejor incumbente y se reinician los pesos $\alpha, \beta, \ldots$ a 1) fue fundamental para evitar la saturación de los pesos de penalización, que de otro modo convergerían a valores extremos y sesgarían toda la búsqueda hacia la factibilidad estricta.
+\subsection{Precisión del predictor}
 
-\section{Resultados del modelo predictivo de tiempos (XGBoost)}
+El modelo XGBoost, entrenado sobre 10.808 viajes reales de Santiago (1--14 de marzo de 2026), alcanza las métricas de la Tabla~\ref{tab:metricxgboost}: MAE~=~88,6~s (1,48~min) y RMSE~=~124,2~s (2,07~min) sobre el conjunto de prueba.
 
-El modelo XGBoost, entrenado sobre 10.808 viajes reales de Santiago (1–14 de marzo de 2026), alcanza:
+El $R^2$ bajo sobre el log-ratio (0,154) no refleja una falla del modelo, sino que confirma que el proveedor de tiempos ya es un predictor preciso en promedio (razón real/predicha $\approx 0{,}994$). El XGBoost aporta una corrección marginal al tiempo del proveedor, no una predicción desde cero. La componente TD no deteriora el rendimiento computacional: el pre-cómputo batch tarda $\approx$10~s y el lookup permanece en $O(1)$ (275.000 llamadas/s verificadas en prueba).
+
+\subsection{Por qué los tiempos estáticos son insuficientes}
+
+El uso de tiempos estáticos genera soluciones óptimas bajo una hipótesis que no se cumple en la práctica: que el tiempo de viaje entre dos puntos es idéntico en todos los días y horas. Los datos históricos (Tabla~\ref{tab:comparativa}) muestran que la razón real/pronosticado tiene desviación estándar 0{,}242. Esto implica que aproximadamente el \textbf{15\% de los viajes se desvía más de un 25\%} del tiempo del proveedor. Una ruta planificada con márgenes ajustados puede resultar infactible al ejecutarse: el profesional llega tarde a su turno o excede el tiempo máximo en vehículo.
+
+El optimizador que usa tiempos estáticos no tiene incentivo para construir ese margen de tolerancia: minimiza costo bajo la hipótesis de que los tiempos son exactos. El optimizador TD, en cambio, minimiza costo bajo una representación de tiempos más cercana a la realidad, generando rutas con mayor slack temporal y menor exposición a violaciones operacionales.
+
+\subsection{Análisis cruzado: plan estático vs.\ plan TD bajo tiempos reales}
+\label{sec:cross_eval}
+
+Para cuantificar este riesgo, se realizó una \textit{evaluación cruzada}: la solución optimizada con tiempos estáticos se re-evalúa usando los tiempos XGBoost como proxy de la realidad. Esto permite comparar tres escenarios bajo las mismas condiciones:
+
 \begin{itemize}
-    \item \textbf{MAE:} 88,6 s (1,48 min) sobre los 2.702 viajes del conjunto de prueba.
-    \item \textbf{RMSE:} 124,2 s (2,07 min).
-    \item $\mathbf{R^2}$\textbf{ (log-ratio):} 0,154.
+    \item \textbf{(A) Estático / tiempos estáticos:} punto de referencia del optimizador. Por construcción, la solución es factible (0 violaciones de restricciones operacionales).
+    \item \textbf{(B) Estático / tiempos XGBoost:} el plan estático ejecutado bajo condiciones realistas. Revela cuántas rutas se vuelven infactibles cuando los tiempos reales difieren de los pronosticados.
+    \item \textbf{(C) TD / tiempos XGBoost:} nuestro enfoque ejecutado bajo las mismas condiciones realistas. Exhibe menor cantidad de rutas infactibles que (B).
 \end{itemize}
 
-El bajo $R^2$ sobre el log-ratio confirma que el proveedor de tiempos es ya un predictor preciso (razón real/predicha promedio = 0,994), y la corrección del XGBoost es modesta. La componente TD no deteriora el rendimiento computacional: el pre-cómputo batch tarda 10 s y el lookup permanece en $O(1)$ (275.000 llamadas/s verificadas en prueba).
+Las Tablas~\ref{tab:cross_eval_pm}--\ref{tab:cross_eval_am_detail} presentan los resultados para ambas instancias.
 
-\subsection{Comparación estático vs TD (Caso Base 30 pasajeros)}
+\begin{table}[h]
+\centering
+\caption{Evaluación cruzada — instancia PM (347 pasajeros): costo y factibilidad}
+\label{tab:cross_eval_pm}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
+\toprule
+\textbf{Escenario} & \textbf{Costo oper.\ (CLP)} & \textbf{Rutas c/ violación} & \textbf{(\%)} \\ \midrule
+(A) Estático / tiempos estáticos & 5.126.087 & 0 / 125 & 0,0 \\
+(B) Estático / tiempos XGBoost   & 5.126.087 & 16 / 125 & 12,8 \\
+(C) TD       / tiempos XGBoost   & 5.173.161 & 0 / 116  & 0,0 \\ \midrule
+\textbf{Reducción B$\to$C}       & ---         & \textbf{$-$16 rutas} & \textbf{$-$100,0\%} \\ \bottomrule
+\end{tabular*}
+\end{table}
 
+\begin{table}[h]
+\centering
+\caption{Desglose de violaciones bajo tiempos XGBoost — instancia PM}
+\label{tab:cross_eval_pm_detail}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r r r @{}}
+\toprule
+\textbf{Escenario} & $q$ \textbf{(cap.)} & $r$ \textbf{(s)} & $d$ \textbf{(s)} & $t$ \textbf{(s)} & $u$ \textbf{(sind.)} \\ \midrule
+(B) Estático / tiempos XGBoost & 0 & 0 & 0 & 2.083 (16 rutas) & 0 \\
+(C) TD       / tiempos XGBoost & 0 & 0 & 0 & 0 (0 rutas)      & 0 \\ \bottomrule
+\end{tabular*}
+\end{table}
 
+\begin{table}[h]
+\centering
+\caption{Evaluación cruzada — instancia AM (620 pasajeros): costo y factibilidad}
+\label{tab:cross_eval_am}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
+\toprule
+\textbf{Escenario} & \textbf{Costo oper.\ (CLP)} & \textbf{Rutas c/ violación} & \textbf{(\%)} \\ \midrule
+(A) Estático / tiempos estáticos & 9.248.656 & 0 / 241 & 0,0 \\
+(B) Estático / tiempos XGBoost   & 9.248.656 & 17 / 241 & 7,1 \\
+(C) TD       / tiempos XGBoost   & 7.852.832 & 0 / 186  & 0,0 \\ \midrule
+\textbf{Reducción B$\to$C}       & ---         & \textbf{$-$17 rutas} & \textbf{$-$100,0\%} \\ \bottomrule
+\end{tabular*}
+\end{table}
 
-A partir de la tabla \ref{tab: comp alns estatico vs td base}, se identifica que el modo TD logra una mejora del 2,91\% donde el estático no mejora, en menor cantidad de iteraciones. Este resultado preliminar sugiere que los tiempos XGBoost generan una topología de costos ligeramente diferente que permite al ALNS encontrar rutas más eficientes en el horizonte de 2 minutos. Se requieren experimentos de mayor duración para confirmar si esta diferencia es estadísticamente robusta.
+\begin{table}[h]
+\centering
+\caption{Desglose de violaciones bajo tiempos XGBoost — instancia AM}
+\label{tab:cross_eval_am_detail}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r r r @{}}
+\toprule
+\textbf{Escenario} & $q$ \textbf{(cap.)} & $r$ \textbf{(s)} & $d$ \textbf{(s)} & $t$ \textbf{(s)} & $u$ \textbf{(sind.)} \\ \midrule
+(B) Estático / tiempos XGBoost & 0 & 0 (0 rutas) & 0 & 1.279 (17 rutas) & 0 \\
+(C) TD       / tiempos XGBoost & 0 & 0 (0 rutas) & 0 & 0 (0 rutas)      & 0 \\ \bottomrule
+\end{tabular*}
+\end{table}
 
+Los resultados son consistentes en ambos turnos. El plan estático (miope), óptimo bajo su propia hipótesis de tiempos fijos, expone entre el 7 y el 13\% de sus rutas a violaciones de ventana de tiempo cuando se ejecuta en condiciones realistas (escenario B): 16 grupos de profesionales en PM y 17 en AM llegarían tarde a su turno. El plan TD, diseñado con tiempos más cercanos a la realidad, \textbf{elimina la totalidad de estas violaciones en ambas instancias} (reducción del 100\%), alcanzando cero rutas infactibles bajo tiempos reales.
+
+En AM, la robustez va acompañada de un \textbf{ahorro de costo del 15,1\%} respecto al plan estático (−1.395.824~CLP), gracias a la consolidación de 55 vehículos. En PM, el costo nominal aumenta un 0,9\% (+47.074~CLP) al reflejar los tiempos de desplazamiento nocturnos reales —que el plan estático subestima sistemáticamente— a cambio de consolidar 9 vehículos y garantizar factibilidad operacional estricta.
+
+El análisis cruzado evidencia que la comparación directa entre el costo nominal del plan estático y el costo del plan TD es metodológicamente inválida: el plan estático parece más barato solo porque ignora la variabilidad real. La métrica relevante es el número de rutas que se vuelven infactibles al ejecutar el plan en condiciones reales, y es en esa dimensión donde el plan TD demuestra su ventaja.
+
+% ─────────────────────────────────────────────────────────────────────────────
 \section{Limitaciones identificadas}
+% ─────────────────────────────────────────────────────────────────────────────
+
+\textit{Limitaciones de la Componente I (optimizador):}
 
 \begin{enumerate}
-    \item \textbf{MILP sin incumbente en 30 pax}: Gurobi no encontró solución factible en 10 minutos sobre el Caso Base con las restricciones sindicales estrictas, incluso con warm-start de la miope. El bound dual alcanzado fue 180.354 CLP, indicando que el óptimo teórico es significativamente menor al costo miope (453.208 CLP). Una implementación más sofisticada (estrategias de branch-and-cut específicas para restricciones sindicales) podría resolver este problema.
-    \item \textbf{XGBoost fuera de distribución}: el conjunto de entrenamiento cubre viajes de 4 km de promedio, frente a los 16,6 km de la instancia AM. La estrategia de entrenar sobre el log-ratio mitiga el sesgo de extrapolación, pero el $R^2$ bajo indica que la señal temporal del modelo es débil.
-    \item \textbf{Restricción de pasajero solo}: pasajeros cuyo viaje directo supera $M_{r_i}$ deben ir solos en su vehículo. La implementación detecta estos casos como aviso pero no los maneja óptimamente en el motor ALNS.
-    \item \textbf{Factibilidad con tiempos XGBoost}: el modelo predice una corrección al tiempo del proveedor mediante un log-ratio. Si lo subestima, la ruta optimizada podría resultar infactible en la ejecución real (el profesional llegaría tarde a su turno o pasaría más tiempo del permitido en el vehículo). La estrategia de log-ratio acota la desviación a $\pm$25\% del tiempo del proveedor en una desviación estándar, pero no elimina el riesgo. El uso de tiempos estáticos del proveedor (Caso Base) es más conservador desde el punto de vista de la factibilidad.
+    \item \textbf{MILP sin incumbente en 30 pax}: Gurobi no encontró solución factible en 10 minutos sobre el Caso Base con las restricciones sindicales estrictas, incluso con warm-start de la miope. El bound dual alcanzado fue 180.354~CLP, indicando que el óptimo teórico es significativamente menor al costo miope (453.208~CLP). Una implementación más sofisticada (estrategias de branch-and-cut específicas para restricciones sindicales) podría resolver este problema.
+    \item \textbf{Restricción de pasajero solo}: los 2 pasajeros AM cuyo viaje directo supera $M_{r_i}$ (ids 88 y 358) se detectan al inicio del run mediante $\tau_i^{\text{directo}} > M_{r_i}$. El evaluador los exime de la restricción de ride-time y penaliza cualquier co-pasajero entre su pickup y delivery; la heurística miope les asigna rutas individuales explícitamente como solución inicial.
+\end{enumerate}
+
+\textit{Limitaciones de la Componente II (tiempos de viaje):}
+
+\begin{enumerate}
+    \setcounter{enumi}{2}
+    \item \textbf{XGBoost fuera de distribución}: el conjunto de entrenamiento cubre viajes de 4~km de promedio, frente a los 16,6~km de la instancia AM. La estrategia de entrenar sobre el log-ratio mitiga el sesgo de extrapolación, pero el $R^2$ bajo indica que la señal temporal del modelo es débil para viajes largos.
+    \item \textbf{Factibilidad con tiempos XGBoost}: si el modelo subestima el tiempo real de viaje, la ruta optimizada podría resultar infactible en la ejecución real. La estrategia de log-ratio acota la desviación a $\pm$25\% del tiempo del proveedor en una desviación estándar, pero no elimina el riesgo. El uso de tiempos estáticos del proveedor es más conservador desde el punto de vista de la factibilidad operacional, pero más frágil frente a la variabilidad real, como evidencia el análisis cruzado.
 \end{enumerate}

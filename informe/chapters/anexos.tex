@@ -3,7 +3,7 @@
 
 \begin{table}[h]
     \centering
-    \caption{Instancias Operativas AM/PM}
+    \caption{Instancias Operativas AM/PM.}
     \label{tab:instancias operativas}
     \vspace{0.5em}
     % El @{\extracolsep{\fill}} hace que LaTeX calcule el espacio entre columnas solo
@@ -22,7 +22,7 @@
 
 \begin{table}[h]
     \centering
-    \caption{Distribución por Prioridad AM/PM}
+    \caption{Distribución por Prioridad AM/PM.}
     \label{tab:distribucion por prioridad}
     \vspace{0.5em}
     \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r @{}}
@@ -37,7 +37,7 @@
 
 \begin{table}[h]
     \centering
-    \caption{Tiempos Máximos de Espera y en Vehículo por Prioridad}
+    \caption{Tiempos Máximos de Espera y en Vehículo por Prioridad.}
     \label{tab:tiempos de espera y en vehi}
     \vspace{0.5em}
     \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r @{}}
@@ -53,7 +53,7 @@
 
 \begin{table}[h]
     \centering
-    \caption{Flota de vehículos}
+    \caption{Flota de vehículos.}
     \label{tab:flota de vehi}
     \vspace{0.5em}
     \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
@@ -67,7 +67,7 @@
 
 \begin{table}[h]
     \centering
-    \caption{Variación de tiempos de viaje según la hora}
+    \caption{Variación de tiempos de viaje según la hora.}
     \label{tab:var de tiempos}
     \vspace{0.5em}
     \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r l @{}}
@@ -85,7 +85,7 @@
 
 \begin{table}[h!]
     \centering
-    \caption{Comparativa de Tiempos Pronosticados vs Reales}
+    \caption{Comparativa de Tiempos Pronosticados vs Reales.}
     \label{tab:comparativa}
     \vspace{0.5em}
     \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r @{}}
@@ -135,7 +135,7 @@
 \end{itemize}
 
 
-\subsection{Variables de decisión}
+\subsection{Variables de Decisión}
 \begin{itemize}
     \item $x_{ijk}\in\{0,1\}$: vale $1$ si el vehículo $k$ viaja directamente del nodo $i$ al $j$.
     \item $y_k\in\{0,1\}$: vale $1$ si el vehículo $k$ es utilizado.
@@ -159,11 +159,8 @@
 & B_{n+i,k} - (B_{ik} + s_i) \leq M_{r_i} && \forall i\in P,\; k\in K \label{eq:r10}\\
 & \sigma_i - (B_{n+i,k} + s_{n+i}) \leq W_{r_i} && \forall i\in P,\; k\in K \;(\mathrm{AM}) \label{eq:r11}\\
 & u_{r_i,k} \geq \sum_{j\in V} x_{ijk} && \forall i\in P,\; k\in K \label{eq:r12}\\
-& \sum_{r\in R} u_{rk} \leq 2 && \forall k\in K \label{eq:r13}\\
 & u_{rk} + u_{r'k} \leq 1 && \forall k\in K,\; (r,r')\notin\mathcal{A} \label{eq:r14}
 \end{align}
-
-
 
 \clearpage
 \section{Operadores ALNS}
@@ -171,7 +168,7 @@
 
 \begin{table}[h]
 \centering
-\caption{Operadores de destrucción y reparación del ALNS}
+\caption{Operadores de destrucción y reparación del ALNS.}
 \label{tab:operadores}
 \vspace{0.5em}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l p{8.5cm} @{}}
@@ -183,7 +180,7 @@ Worst Removal & Elimina las solicitudes con mayor contribución marginal al cost
 Related Removal & Tipo Shaw: elimina solicitudes similares a una semilla por distancia, similitud de ventanas y misma categoría sindical. \\ \addlinespace
 Load-violation Removal & Prioriza las solicitudes que más contribuyen a $q(s)$; recae en Worst si no hay exceso. \\ \addlinespace
 Time-based Removal & Prioriza violaciones activas de $r(s)$ y $d(s)$. \\ \addlinespace
-Category-violation Removal & Adición propia: remueve solicitudes que causan violaciones de \eqref{eq:r13}--\eqref{eq:r14}. \\ \addlinespace
+Category-violation Removal & Adición propia: remueve solicitudes que causan violaciones de las restricciones sindicales \eqref{eq:r12} y \eqref{eq:r14}. \\ \addlinespace
 Route Removal & Elimina rutas completas de baja ocupación; ataca directamente el costo fijo $F^{t(k)} y_k$. \\ \midrule
 \multicolumn{2}{l}{\textit{Reparación (activos para todo $n$)}} \\ \addlinespace
 Best Insertion & Selecciona vía ruleta entre las tres mejores posiciones por incremento mínimo de \eqref{eq:eval-ours}. \\ \addlinespace
@@ -197,13 +194,59 @@ Regret-3 Insertion & Variante con la 3ª posición; útil para pasajeros crític
 
 
 
+
 \clearpage
-\section{Tablas resultados caso base}
+\section{Implementación ALNS}
+
+
+
+
+\subsection{Ingeniería de Características}
+\begin{table}[h]
+\centering
+\caption{Características del modelo XGBoost.}
+\label{tab:caractboost}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l p{8cm} @{}}
+\toprule
+\textbf{Característica} & \textbf{Descripción} \\ \midrule
+\texttt{haversine\_km} & Distancia haversine en kilómetros (proxy de longitud de ruta) \\
+\texttt{delta\_lat, delta\_lon} & Diferencias de coordenadas (dirección del viaje) \\
+\texttt{orig\_lat/lon, dest\_lat/lon} & Coordenadas absolutas \\
+\texttt{hour\_sin/cos} & Codificación cíclica de la hora del día \\
+\texttt{dow\_sin/cos} & Codificación cíclica del día de la semana \\
+\texttt{predicted\_time} & Estimación del proveedor (señal de línea base) \\ \bottomrule
+\end{tabular*}
+\end{table}
+
 
 
 \begin{table}[h]
 \centering
-\caption{Resultados comparativos — Caso Base (30 pasajeros, tiempos estáticos)}
+\caption{Métricas del modelo XGBoost en hold-out.}
+\label{tab:metricxgboost}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r @{}}
+\toprule
+\textbf{Métrica} & \textbf{Valor} \\ \midrule
+MAE (sobre \texttt{real\_time}) & 88,6 s (1,48 min) \\
+RMSE (sobre \texttt{real\_time}) & 124,2 s (2,07 min) \\
+$R^2$ (sobre $\log$-ratio) & 0,154 \\ \bottomrule
+\end{tabular*}
+\end{table}
+
+
+
+\clearpage
+\section{Tablas resultados caso base}
+\label{sec:seccion5}
+
+
+
+
+\begin{table}[h]
+\centering
+\caption{Resultados comparativos — Caso Base (30 pasajeros, tiempos estáticos).}
 \label{tab:comparativa resultados caso base}
 \vspace{0.5em}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r r @{}}
@@ -220,8 +263,8 @@ ALNS (estático) & 440.005 & 28.600 & 411.405 & 13 \\
 
 \begin{table}[h]
 \centering
-\caption{Resultados comparativos — Instancia AM completa (620 pasajeros)}
-\label{tab:comparativa caso base AM comp}
+\caption{Resultados comparativos — Instancia AM completa (620 pasajeros).}
+\label{tab:comparativa_caso_base_AM_comp}
 \vspace{0.5em}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
 \toprule
@@ -234,8 +277,8 @@ ALNS (estático, 1h) & 7.891.641 & 221 & +14,20\% \\ \bottomrule
 
 \begin{table}[h]
 \centering
-\caption{Evolución de la mejora en la instancia AM completa}
-\label{tab:ev mejora am comp}
+\caption{Evolución de la mejora en la instancia AM completa.}
+\label{tab:ev_mejora_am_comp}
 \vspace{0.5em}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} r r r r @{}}
 \toprule
@@ -251,7 +294,7 @@ ALNS (estático, 1h) & 7.891.641 & 221 & +14,20\% \\ \bottomrule
 
 \begin{table}[h]
 \centering
-\caption{Pesos finales de los operadores destroy y repair (instancia AM completa)}
+\caption{Pesos finales de los operadores destroy y repair (instancia AM completa).}
 \label{tab: pesos finales am comp}
 \vspace{0.5em}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r l r @{}}
@@ -267,7 +310,7 @@ Route Removal    & 0,061 & Regret-3 & --- \\ \bottomrule
 
 \begin{table}[h]
 \centering
-\caption{Comparación ALNS estático vs TD — Caso Base 30 pasajeros, 2 minutos}
+\caption{Comparación ALNS estático vs TD — Caso Base 30 pasajeros, 2 minutos.}
 \label{tab: comp alns estatico vs td base}
 \vspace{0.5em}
 \begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
@@ -279,6 +322,64 @@ TD (XGBoost batch) & 440.005 & +2,91\% & 1.062 \\ \bottomrule
 \end{table}
 
 
+\begin{table}[h]
+\centering
+\caption{Evaluación cruzada — instancia PM (347 pasajeros): costo y factibilidad.}
+\label{tab:cross_eval_pm}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
+\toprule
+\textbf{Escenario} & \textbf{Costo oper.\ (CLP)} & \textbf{Rutas c/ violación} & \textbf{(\%)} \\ \midrule
+(A) Estático / tiempos estáticos & 5.092.690 & 0 / 125 & 0,0 \\
+(B) Estático / tiempos XGBoost   & 5.092.690 & 16 / 125 & 12,8 \\
+(C) TD       / tiempos XGBoost   & 5.205.871 & 1 / 116  & 0,9 \\ \midrule
+\textbf{Reducción B$\to$C}       & ---         & \textbf{$-$15 rutas} & \textbf{$-$93,8\%} \\ \bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Desglose de violaciones bajo tiempos XGBoost — instancia PM.}
+\label{tab:cross_eval_pm_detail}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r r r @{}}
+\toprule
+\textbf{Escenario} & $q$ \textbf{(cap.)} & $r$ \textbf{(s)} & $d$ \textbf{(s)} & $t$ \textbf{(s)} & $u$ \textbf{(sind.)} \\ \midrule
+(B) Estático / tiempos XGBoost & 0 & 0 & 0 & 2.307 (16 rutas) & 0 \\
+(C) TD       / tiempos XGBoost & 1 & 0 & 0 & 0 (0 rutas)      & 0 \\ \bottomrule
+\end{tabular*}
+\end{table}
+
+
+
+\begin{table}[h]
+\centering
+\caption{Evaluación cruzada — instancia AM (620 pasajeros): costo y factibilidad.}
+\label{tab:cross_eval_am}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r @{}}
+\toprule
+\textbf{Escenario} & \textbf{Costo oper.\ (CLP)} & \textbf{Rutas c/ violación} & \textbf{(\%)} \\ \midrule
+(A) Estático / tiempos estáticos & 7.891.641 & 1 / 226 & 0,4 \\
+(B) Estático / tiempos XGBoost   & 7.891.641 & 25 / 226 & 11,1 \\
+(C) TD       / tiempos XGBoost   & 8.118.380 & 1 / 215  & 0,5 \\ \midrule
+\textbf{Reducción B$\to$C}       & ---         & \textbf{$-$24 rutas} & \textbf{$-$96,0\%} \\ \bottomrule
+\end{tabular*}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Desglose de violaciones bajo tiempos XGBoost — instancia AM.}
+\label{tab:cross_eval_am_detail}
+\vspace{0.5em}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} l r r r r r @{}}
+\toprule
+\textbf{Escenario} & $q$ \textbf{(cap.)} & $r$ \textbf{(s)} & $d$ \textbf{(s)} & $t$ \textbf{(s)} & $u$ \textbf{(sind.)} \\ \midrule
+(B) Estático / tiempos XGBoost & 0 & 60 (1 ruta) & 0 & 1.761 (24 rutas) & 0 \\
+(C) TD       / tiempos XGBoost & 0 & 60 (1 ruta) & 0 & 0 (0 rutas)      & 0 \\ \bottomrule
+\end{tabular*}
+\end{table}
+
 
 
 
@@ -289,10 +390,10 @@ TD (XGBoost batch) & 440.005 & +2,91\% & 1.062 \\ \bottomrule
 \label{anexo:pseudocodigo}
 
 \begin{algorithm}[H]
-\caption{ALNS para el TD-HDARP (adaptado de \cite{Pilati2025,Ropke2006})}
+\caption[ALNS para el TD-HDARP]{ALNS para el TD-HDARP (adaptado de \cite{Pilati2025} y \cite{Ropke2006}).}
 \label{alg:alns}
 \begin{algorithmic}[1]
-\Require Instancia $I$, $\sigma_1=10$, $\sigma_2=2$, $\sigma_3=0$, $\rho=0{,}1$, $\delta\sim U(0{,}05,0{,}10)$, $t_{\mathrm{seg}}$, $t_{\mathrm{last}}$, $t_{\mathrm{tot}}$
+\Require Instancia $I$, $\sigma_1=10$, $\sigma_2=2$, $\sigma_3=0$, $\rho=0{,}1$, factor de pesos $\delta\sim U(1{,}05,1{,}10)$, pesos iniciales $\alpha{=}\beta{=}\gamma{=}\varepsilon{=}\phi{=}1$ acotados a $[10^{-3},10^{4}]$, $t_{\mathrm{seg}}$, $t_{\mathrm{last}}$, $t_{\mathrm{tot}}$
 \State $s_0 \gets \textsc{HeuristicaMiope}(I)$ \Comment{Warm-start: solución factible inicial}
 \State $s^* \gets s_0$; \quad $s_{\text{best}} \gets s_0$; \quad $\text{iter\_sin\_mejora} \gets 0$
 \State Inicializar $w_i \gets 1$ para cada operador; \quad $\alpha=\beta=\gamma=\varepsilon=\phi \gets 1$
@@ -321,8 +422,9 @@ TD (XGBoost batch) & 440.005 & +2,91\% & 1.062 \\ \bottomrule
 
 \clearpage
 \section{Carta Gantt}
+\label{fig:carta gantt}
 \begin{figure}[h] 
     \centering
-    \includegraphics[width=1.2\textwidth, angle=90]{figures/Carta Gantt Capstone (1)_page-0001.jpg}
-    \caption{Carta Gantt, Período Marzo-Mayo}
+    \includegraphics[width=1\textwidth, angle=0]{figures/CARTA GANTT.png}
+    \caption{Carta Gantt.}
 \end{figure}

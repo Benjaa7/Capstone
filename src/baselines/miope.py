@@ -194,9 +194,17 @@ class MiopeSolver:
     # ------------------------------------------------------------------
     # Solve
     # ------------------------------------------------------------------
-    def solve(self) -> Solution:
-        # Sort passengers by sigma_i (turn start time) ascending.
-        order = self.passengers.sort_values(by=["sigma_i", "e_i"])["id"].astype(int).tolist()
+    def solve(self, order: list[int] | None = None) -> Solution:
+        """Build a greedy feasible solution.
+
+        Parameters
+        ----------
+        order : list[int] | None
+            Optional explicit insertion order (list of passenger ids).
+            If None (default), passengers are sorted by σ_i ascending.
+        """
+        if order is None:
+            order = self.passengers.sort_values(by=["sigma_i", "e_i"])["id"].astype(int).tolist()
 
         routes: list[_RouteState] = []
         next_vehicle_id = 0

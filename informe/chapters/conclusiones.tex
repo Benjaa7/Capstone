@@ -1,35 +1,44 @@
 Este informe presenta el desarrollo completo de un sistema de ruteo para profesionales de la salud en Santiago de Chile, clasificado como un \textit{Time-Dependent Heterogeneous Dial-a-Ride Problem} (TD-HDARP). A continuación se sintetizan los hallazgos principales, las fortalezas y debilidades de la metodología, y los pasos futuros.
 
-\section{Síntesis de hallazgos}
+\subsection{Síntesis de Hallazgos}
 
-El ALNS implementado mejora el costo operacional en un \textbf{14,2\%} respecto a la heurística miope sobre la instancia AM completa (620 pasajeros), pasando de 9.197.549 CLP a 7.891.641 CLP, con una reducción simultánea de la flota de 241 a 221 vehículos. La mejora se concentra en las primeras 100 iteraciones y converge alrededor de la iteración 1.100, lo que sugiere que el algoritmo alcanza rápidamente un entorno del óptimo local desde la solución inicial miope.
+El ALNS implementado mejora el costo operacional en un \textbf{14,2\%} respecto a la heurística miope sobre la instancia AM completa (620 pasajeros), pasando de 9.197.549 CLP a 7.891.641 CLP, con una reducción simultánea de la flota de 241 a 221 vehículos. La mejora más pronunciada ocurre en las primeras 400 iteraciones (11,2\% acumulado) y desacelera progresivamente; la solución se estabiliza alrededor de la iteración 2.500, sugiriendo convergencia a un óptimo local desde la solución inicial miope.
 
-El modelo predictivo XGBoost para los tiempos de viaje ($\tau_{ij}(t)$) alcanza un MAE de 88,6 segundos (1,48 minutos) sobre el conjunto de prueba. La integración de este modelo al ALNS mediante pre-cómputo en lote mantiene el lookup en $O(1)$ (275.000 llamadas/s) sin degradar el rendimiento del optimizador, y produce una mejora adicional del 2,91\% en el Caso Base de 30 pasajeros respecto a la versión estática.
+El modelo predictivo XGBoost para los tiempos de viaje ($\tau_{ij}(t)$) alcanza un MAE de 88,6 segundos (1,48 minutos) sobre el conjunto de prueba. La integración de este modelo al ALNS mediante pre-cómputo en lote mantiene el \textit{lookup} en $O(1)$ (275.000 llamadas/s) sin degradar el rendimiento del optimizador, y produce una mejora adicional del 2,91\% en el Caso Base de 30 pasajeros respecto a la versión estática.
 
-\section{Fortalezas de la metodología}
+\subsection{Fortalezas de la Metodología}
 
 \begin{itemize}
     \item \textbf{Escalabilidad}: el ALNS resuelve instancias de 620 pasajeros en tiempo razonable (18 iters/s), donde métodos exactos son computacionalmente inviables.
     \item \textbf{Función de evaluación penalizada}: permite explorar el espacio infactible, lo que es esencial dado que las restricciones sindicales fragmentan severamente la vecindad de soluciones factibles.
-    \item \textbf{Operador propio}: el \textit{Category-violation Removal} aborda directamente las restricciones sindicales sin precedente en la literatura revisada.
-    \item \textbf{Integración TD eficiente}: el batch pre-compute hace viable el XGBoost en producción diaria (10 s de overhead inicial, O(1) en runtime).
-    \item \textbf{Reproducibilidad}: toda la pipeline es determinista dado un seed fijo, facilitando la comparación entre experimentos.
+    \item \textbf{Integración TD eficiente}: el batch pre-compute hace viable el XGBoost en producción diaria (10 s de \textit{overhead} inicial, O(1) en \textit{runtime}).
+    \item \textbf{Reproducibilidad}: toda la \textit{pipeline} es determinista dado un \textit{seed fijo}, facilitando la comparación entre experimentos.
 \end{itemize}
 
-\section{Debilidades identificadas}
+\subsection{Debilidades Identificadas}
 
 \begin{itemize}
-    \item \textbf{MILP sin incumbente}: Gurobi no encontró solución factible en el Caso Base con las restricciones sindicales, impidiendo validar el ALNS contra un óptimo exacto. El bound dual sugiere un potencial de mejora adicional significativo.
+    \item \textbf{MILP sin incumbente}: Gurobi no encontró solución factible en el Caso Base con las restricciones sindicales, impidiendo validar el ALNS contra un óptimo exacto. El \textit{bound} dual sugiere un potencial de mejora adicional significativo.
     \item \textbf{XGBoost fuera de distribución}: el conjunto de entrenamiento (viajes de 4 km promedio) difiere del dominio del problema (16,6 km), limitando la capacidad del modelo de capturar patrones de congestión para viajes largos.
   
 \end{itemize}
 
-\section{Pasos futuros}
+\subsection{Pasos Futuros \textcolor{red}{Recomendaciones de la empresa???}}
+
+De acuerdo con la Carta Gantt presentada en el Anexo \ref{fig:carta gantt}, el proyecto se encuentra al día respecto a la planificación original, donde a partir de la investigación de literatura y el análisis exhaustivo de los datos se completó con éxito la fase de desarrollo del prototipo funcional y la hibridación con el modelo predictivo. De todas formas, se considera importante la aplicación del modelo al caso real, sin simplificaciones con el fin de entregar una solución de calidad, por ello, se describen las etapas más importantes del futuro de este trabajo:
+
+\begin{comment}
+
+Las siguientes etapas se resumen en una carta Gantt (\ref{fig:carta gantt}), pero se describen las más importantes en este proyecto a continuación:
+    
+\end{comment}
 
 \begin{itemize}
     \item \textbf{Validación contra MILP}: incorporar estrategias de ramificación específicas (cortes de categorías consecutivas, separación de la restricción de pasajero solo) para obtener una solución exacta del Caso Base.
-    \item \textbf{Criterio SA}: implementar Simulated Annealing en el motor ALNS y calibrar la temperatura inicial y el factor de enfriamiento sobre el Caso Base.
+    \item \textbf{Criterio SA}: implementar \textit{Simulated Annealing} en el motor ALNS y calibrar la temperatura inicial y el factor de enfriamiento sobre el Caso Base.
     \item \textbf{XGBoost con datos representativos}: enriquecer el conjunto de entrenamiento con viajes de distancias similares a los del problema (~16 km) para mejorar la precisión del modelo TD.
-    \item \textbf{Extensión a instancia PM}: ejecutar el pipeline completo sobre la instancia PM y reportar métricas comparativas.
-    \item \textbf{Análisis de sensibilidad}: evaluar el impacto de la reincorporación de outliers de tiempos reales en los resultados finales.
+    \item \textbf{Extensión a instancia PM}: ejecutar el \textit{pipeline} completo sobre la instancia PM y reportar métricas comparativas.
+    \textbf{Extensión sobre decisiones el modelo}: evaluar las decisiones que deberá tomar el modelo a casos críticos. Por ejemplo, en caso de estar al límites en los aspectos temporales como el tiempo en el vehículo u hora de inicio de turno, se deberá considerar qué es mejor, llegar un poco antes o un poco después al turno, considerando tanto al funcionario transportado como el impacto en la empresa y pacientes que tendrá la decisión.    
+    \item \textbf{Análisis de sensibilidad}: evaluar el impacto de la reincorporación de \textit{outliers} de tiempos reales en los resultados finales.
+
 \end{itemize}
