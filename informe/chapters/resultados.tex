@@ -11,10 +11,10 @@ La \textbf{Componente I} evalúa la calidad del optimizador: dado un conjunto de
 La línea base de la Componente I utiliza tiempos de viaje estáticos —el promedio de las matrices horarias del proveedor— sobre las instancias operativas reales. Esta configuración aísla el rendimiento del optimizador de la incertidumbre del modelo predictivo; la comparación con la Componente II (XGBoost) se aborda en la Sección~\ref{sec:cross_eval}.
 
 \paragraph{Instancia AM (620 pasajeros).}
-El ALNS se ejecutó durante 1 hora de tiempo de cómputo con la solución miope como punto de partida. A partir de la Tabla~\ref{tab:comparativa_caso_base_AM_comp}, logró una reducción del \textbf{15,1\%} sobre la heurística miope, pasando de 9.248.656~CLP a 7.852.832~CLP, con una reducción simultánea de la flota de 241 a 186 vehículos ($-22{,}8\%$). La mejora se concentra en las primeras 400 iteraciones ($\approx$11\%) y desacelera progresivamente, estabilizándose alrededor de la iteración 2.500 (Tabla~\ref{tab:ev_mejora_am_comp}), lo que sugiere convergencia a un óptimo local de alta calidad. La reducción de 55 vehículos evidencia que el ALNS consolida rutas subóptimas de la miope: mientras la heurística greedy abre un vehículo nuevo cada vez que no puede insertar un pasajero, el ALNS reordena y fusiona rutas existentes atacando directamente el costo fijo.
+El ALNS se ejecutó durante 1 hora de tiempo de cómputo con la solución miope como punto de partida. A partir de la Tabla~\ref{tab:comparativa_caso_base_AM_comp}, logró una reducción del \textbf{15,4\%} sobre la heurística miope, pasando de 9.248.656~CLP a 7.826.058~CLP, con una reducción simultánea de la flota de 241 a 181 vehículos ($-24{,}9\%$). El ALNS alcanza factibilidad estricta de forma temprana (cerca de la iteración 300) y concentra la mejora en las primeras $\approx$1.100 iteraciones ($\approx$12\%); a partir de allí los avances se desaceleran y la solución se estabiliza alrededor de la iteración 3.400 (Tabla~\ref{tab:ev_mejora_am_comp}), lo que sugiere convergencia a un óptimo local de alta calidad. La reducción de 60 vehículos evidencia que el ALNS consolida rutas subóptimas de la miope: mientras la heurística greedy abre un vehículo nuevo cada vez que no puede insertar un pasajero, el ALNS reordena y fusiona rutas existentes atacando directamente el costo fijo.
 
 \paragraph{Instancia PM (347 pasajeros).}
-El ALNS se ejecutó durante 1 hora con la solución miope como warm-start, alcanzando 4.642 iteraciones. La solución final (116 rutas, costo operacional 5.173.161~CLP) reduce la flota en 9 vehículos respecto a la miope ($-7{,}2\%$) con un leve incremento de costo nominal del 0,9\%. Este comportamiento difiere del caso AM porque el miope PM ya es estructuralmente eficiente: solo el 13,6\% de sus rutas son solitarias (vs.\ 26,6\% en AM), y las ventanas de recogida son más ajustadas (mínimo 12,5~min vs.\ 21~min en AM), dejando menor margen de consolidación. El valor principal del ALNS en PM es la robustez operacional bajo tiempos reales, cuantificada en el análisis cruzado.
+El ALNS se ejecutó durante 1 hora con la solución miope como warm-start, alcanzando 6.336 iteraciones. La solución final (103 rutas, costo operacional 3.903.304~CLP) reduce el costo un \textbf{23,9\%} respecto a la miope y la flota en 22 vehículos ($-17{,}6\%$). El miope PM, pese a su aparente compacidad, dista de ser óptimo: su construcción greedy —que inserta pasajeros en orden de llegada sin reoptimización global— deja amplias ineficiencias de secuenciamiento que el ALNS corrige, reduciendo el costo variable de distancia de 4.851.087 a 3.676.704~CLP. El ahorro es incluso superior al de AM en términos relativos, y va acompañado de la robustez operacional bajo tiempos reales que cuantifica el análisis cruzado.
 
 \subsection{Análisis de los operadores ALNS}
 
@@ -67,7 +67,7 @@ Las Tablas~\ref{tab:cross_eval_pm}--\ref{tab:cross_eval_am_detail} presentan los
 \textbf{Escenario} & \textbf{Costo oper.\ (CLP)} & \textbf{Rutas c/ violación} & \textbf{(\%)} \\ \midrule
 (A) Estático / tiempos estáticos & 5.126.087 & 0 / 125 & 0,0 \\
 (B) Estático / tiempos XGBoost   & 5.126.087 & 16 / 125 & 12,8 \\
-(C) TD       / tiempos XGBoost   & 5.173.161 & 0 / 116  & 0,0 \\ \midrule
+(C) TD       / tiempos XGBoost   & 3.903.304 & 0 / 103  & 0,0 \\ \midrule
 \textbf{Reducción B$\to$C}       & ---         & \textbf{$-$16 rutas} & \textbf{$-$100,0\%} \\ \bottomrule
 \end{tabular*}
 \end{table}
@@ -95,7 +95,7 @@ Las Tablas~\ref{tab:cross_eval_pm}--\ref{tab:cross_eval_am_detail} presentan los
 \textbf{Escenario} & \textbf{Costo oper.\ (CLP)} & \textbf{Rutas c/ violación} & \textbf{(\%)} \\ \midrule
 (A) Estático / tiempos estáticos & 9.248.656 & 0 / 241 & 0,0 \\
 (B) Estático / tiempos XGBoost   & 9.248.656 & 17 / 241 & 7,1 \\
-(C) TD       / tiempos XGBoost   & 7.852.832 & 0 / 186  & 0,0 \\ \midrule
+(C) TD       / tiempos XGBoost   & 7.826.058 & 0 / 181  & 0,0 \\ \midrule
 \textbf{Reducción B$\to$C}       & ---         & \textbf{$-$17 rutas} & \textbf{$-$100,0\%} \\ \bottomrule
 \end{tabular*}
 \end{table}
@@ -115,9 +115,9 @@ Las Tablas~\ref{tab:cross_eval_pm}--\ref{tab:cross_eval_am_detail} presentan los
 
 Los resultados son consistentes en ambos turnos. El plan estático (miope), óptimo bajo su propia hipótesis de tiempos fijos, expone entre el 7 y el 13\% de sus rutas a violaciones de ventana de tiempo cuando se ejecuta en condiciones realistas (escenario B): 16 grupos de profesionales en PM y 17 en AM llegarían tarde a su turno. El plan TD, diseñado con tiempos más cercanos a la realidad, \textbf{elimina la totalidad de estas violaciones en ambas instancias} (reducción del 100\%), alcanzando cero rutas infactibles bajo tiempos reales.
 
-En AM, la robustez va acompañada de un \textbf{ahorro de costo del 15,1\%} respecto al plan estático (−1.395.824~CLP), gracias a la consolidación de 55 vehículos. En PM, el costo nominal aumenta un 0,9\% (+47.074~CLP) al reflejar los tiempos de desplazamiento nocturnos reales —que el plan estático subestima sistemáticamente— a cambio de consolidar 9 vehículos y garantizar factibilidad operacional estricta.
+En AM, la robustez va acompañada de un \textbf{ahorro de costo del 15,4\%} respecto al plan estático (−1.422.598~CLP), gracias a la consolidación de 60 vehículos. En PM el beneficio es aún mayor: un \textbf{ahorro del 23,9\%} (−1.222.783~CLP) y la consolidación de 22 vehículos, además de garantizar factibilidad operacional estricta bajo tiempos reales.
 
-El análisis cruzado evidencia que la comparación directa entre el costo nominal del plan estático y el costo del plan TD es metodológicamente inválida: el plan estático parece más barato solo porque ignora la variabilidad real. La métrica relevante es el número de rutas que se vuelven infactibles al ejecutar el plan en condiciones reales, y es en esa dimensión donde el plan TD demuestra su ventaja.
+El análisis cruzado evidencia que el plan TD domina al plan estático en ambas dimensiones: reduce el costo operacional (15,4\% en AM y 23,9\% en PM) y, simultáneamente, elimina por completo las rutas que el plan estático vuelve infactibles al ejecutarse bajo tiempos reales. La aparente economía del plan estático bajo su propia hipótesis de tiempos fijos no tiene contrapartida real: es a la vez más caro y más frágil que el plan TD una vez que se evalúan ambos en condiciones realistas.
 
 % ─────────────────────────────────────────────────────────────────────────────
 \section{Limitaciones identificadas}

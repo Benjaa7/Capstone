@@ -40,6 +40,10 @@ def main() -> None:
     p.add_argument("--from-pilati", action="store_true",
                    help="Arrancar el ALNS desde el constructor aleatorizado de Pilati (infactible) en vez del "
                         "warm-start miope. Experimental: bajo factibilidad estricta no converge de forma fiable.")
+    p.add_argument("--warm-start", default=None,
+                   help="Ruta a un JSON de solución (p.ej. results/caso_base_am.json) para usar como "
+                        "warm-start del ALNS en lugar de recalcular el miope. Mantiene estable el baseline "
+                        "documentado entre corridas.")
     p.add_argument("--constructor", default="miope",
                    choices=["miope", "regret2", "regret3", "pilati"],
                    help="Heurística constructiva para la solución inicial del ALNS. "
@@ -63,7 +67,15 @@ def main() -> None:
         inst.effective_pickup_window(int(row["id"]))
     inst._ensure_vehicle_cache()
 
-    # 2. Cargar tablas TD con XGBoost
+    # 2. Miope con tiempos ESTÁTICOS — warm-start garantizado factible.
+    # Debe calcularse ANTES de cargar XGBoost: con tiempos reales el miope
+    # puede acumular pequeñas violaciones de ride-time (r≈180s en AM) que
+    # hacen que el engine no lo acepte como incumbente inicial.
+    print("Calculando solución miope de referencia (tiempos estáticos)...")
+    miope_sol = MiopeSolver(inst).solve()
+    print(f"  Miope (estático): {miope_sol.total_cost:,.0f} CLP  ({miope_sol.n_vehicles_used} vehículos)")
+
+    # 3. Cargar tablas TD con XGBoost (para evaluación dentro del ALNS)
     if not args.no_td:
         print("Pre-calculando tablas de tiempos XGBoost (batch)...")
         inst.use_xgboost_batch(verbose=True)
@@ -74,15 +86,20 @@ def main() -> None:
     print(f"\nModo: {modo}")
     print("=" * 60)
 
-    # 3. Solución miope de referencia (para medir la mejora; warm-start solo si se pide)
-    print("Calculando solución miope de referencia...")
-    miope_sol = MiopeSolver(inst).solve()
-    print(f"  Miope: {miope_sol.total_cost:,.0f} CLP  ({miope_sol.n_vehicles_used} vehículos)")
-
     # Selección de constructor / warm-start.
     # --from-pilati es alias legacy de --constructor pilati.
     constructor = "pilati" if args.from_pilati else args.constructor
-    if constructor == "miope":
+    if args.warm_start:
+        # Warm-start explícito desde JSON (p.ej. el caso base oficial). Se usa
+        # tanto como solución inicial del ALNS como baseline para medir la mejora,
+        # de modo que las corridas sean reproducibles contra un baseline estable.
+        from src.alns.solution import Solution  # noqa: E402
+        initial = Solution.load(args.warm_start)
+        miope_sol = initial  # baseline = warm-start cargado
+        constructor = "miope"
+        print(f"  Warm-start cargado de: {args.warm_start}")
+        print(f"  Baseline: {initial.total_cost:,.0f} CLP  ({initial.n_vehicles_used} vehículos)")
+    elif constructor == "miope":
         initial = miope_sol
     else:
         initial = None  # el engine construye desde cero con el constructor elegido

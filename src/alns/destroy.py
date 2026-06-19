@@ -5,8 +5,14 @@
 * ``related_removal``       — estilo Shaw: similar en distancia + tiempo + categoría.
 * ``load_violation_removal``— apunta a regiones con exceso de capacidad.
 * ``time_based_removal``    — apunta a violaciones de tiempo de viaje / adelanto.
+* ``ride_time_removal``     — apunta a excesos individuales de tiempo en vehículo.
 * ``category_violation_removal`` (novel) — apunta a incompatibilidades sindicales.
 * ``route_removal``         — elimina la ruta activa más pequeña por completo.
+* ``delivery_cluster_removal`` — opt-in (PM): agrupa por destino compartido.
+
+El pool por defecto :data:`DESTROY_OPERATORS` contiene 8 operadores y reproduce
+los resultados oficiales con ``seed=42``. ``delivery_cluster_removal`` queda
+fuera del default (ver :data:`DESTROY_OPERATORS_WITH_DELIVERY_CLUSTER`).
 """
 
 from __future__ import annotations
@@ -417,14 +423,29 @@ def delivery_cluster_removal(
 
 
 # Registry
+#
+# Pool por defecto (8 operadores). Este es el conjunto que reproduce los
+# resultados oficiales del 16-jun-2026 con seed=42. NO agregar operadores aquí
+# sin re-validar la reproducibilidad: el roulette wheel mapea cada nombre a un
+# índice, de modo que cambiar la cantidad o el orden de operadores altera la
+# secuencia aleatoria desde la iteración 1 y diverge de los resultados oficiales.
 DESTROY_OPERATORS: dict[str, DestroyFn] = {
     "random": random_removal,
     "worst": worst_removal,
     "related": related_removal,
-    "delivery_cluster": delivery_cluster_removal,
     "load_violation": load_violation_removal,
     "time_based": time_based_removal,
     "ride_time": ride_time_removal,
     "category_violation": category_violation_removal,
     "route": route_removal,
+}
+
+# Variante con delivery_cluster_removal (9 operadores), disponible para
+# activación explícita vía ALNSConfig(use_delivery_cluster=True). Operador
+# orientado a instancias tipo PM con pocos destinos compartidos (hospitales).
+# Cambia la secuencia aleatoria respecto al pool por defecto, por lo que NO
+# reproduce los resultados oficiales con seed=42.
+DESTROY_OPERATORS_WITH_DELIVERY_CLUSTER: dict[str, DestroyFn] = {
+    **DESTROY_OPERATORS,
+    "delivery_cluster": delivery_cluster_removal,
 }

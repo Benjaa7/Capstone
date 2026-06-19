@@ -18,7 +18,7 @@ import numpy as np
 
 from src.alns.adaptive import AdaptiveParams, RouletteWheel
 from src.alns.construct import FleetPool, construct_initial_solution, construct_regret_k_solution
-from src.alns.destroy import DESTROY_OPERATORS
+from src.alns.destroy import DESTROY_OPERATORS, DESTROY_OPERATORS_WITH_DELIVERY_CLUSTER
 from src.alns.evaluation import (
     Violations,
     WeightTracker,
@@ -67,6 +67,11 @@ class ALNSConfig:
     # Set True to force regret2/regret3 regardless of instance size — recommended
     # for PM where consolidation quality matters more than iteration throughput.
     use_regret_repair: bool = False
+    # Destroy operator pool. False (default) uses the 8-operator pool that
+    # reproduces the official results with seed=42. True adds
+    # delivery_cluster_removal (9 operators) — changes the random sequence, so
+    # it does NOT reproduce the official seed=42 results.
+    use_delivery_cluster: bool = False
 
 
 @dataclass
@@ -126,6 +131,13 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
     best_score = float("inf") if best_sol is None else cost
     reference_sol = sol
     reference_score = score
+    # Raw cost/violations of the current reference. Kept so the reference's
+    # penalised score can be RE-EVALUATED under the current (possibly inflated)
+    # weights every iteration. Without this the reference stays valued at the
+    # weights it was accepted under, while candidates are scored with growing
+    # weights — an asymmetry that freezes the search once weights saturate.
+    reference_cost = cost
+    reference_viol = viol
 
     # Fallback: la solución de menor violación vista (suma q+r+d+t+u, luego costo).
     # Solo se usa para reportar si NUNCA se encuentra un incumbente estrictamente
@@ -143,7 +155,12 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
 
     # 3. Roulettes — use fast (no regret) operators for large instances unless
     # use_regret_repair is explicitly requested (recommended for PM).
-    destroy_names = list(DESTROY_OPERATORS.keys())
+    destroy_pool = (
+        DESTROY_OPERATORS_WITH_DELIVERY_CLUSTER
+        if config.use_delivery_cluster
+        else DESTROY_OPERATORS
+    )
+    destroy_names = list(destroy_pool.keys())
     _use_full_repair = config.use_regret_repair or instance.n_passengers() <= 100
     _repair_pool = REPAIR_OPERATORS if _use_full_repair else FAST_REPAIR_OPERATORS
     repair_names = list(_repair_pool.keys())
@@ -165,7 +182,7 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
 
         d_name = destroy_rw.select()
         r_name = repair_rw.select()
-        d_op = DESTROY_OPERATORS[d_name]
+        d_op = destroy_pool[d_name]
         r_op = _repair_pool[r_name]
 
         # Adaptive k: increase perturbation size when search is stagnating.
@@ -216,12 +233,14 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
             best_score = cand_cost
             reference_sol = candidate
             reference_score = cand_score
+            reference_cost, reference_viol = cand_cost, cand_viol
             destroy_rw.reward_global_best(d_name)
             repair_rw.reward_global_best(r_name)
             iters_since_improve = 0
         elif improved_reference:
             reference_sol = candidate
             reference_score = cand_score
+            reference_cost, reference_viol = cand_cost, cand_viol
             destroy_rw.reward_reference(d_name)
             repair_rw.reward_reference(r_name)
             iters_since_improve = 0
@@ -237,6 +256,7 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
                     if rng.uniform() < np.exp(-_delta / _T):
                         reference_sol = candidate
                         reference_score = cand_score
+                        reference_cost, reference_viol = cand_cost, cand_viol
                         destroy_rw.reward_reference(d_name)
                         repair_rw.reward_reference(r_name)
                         _sa_accepted = True
@@ -249,29 +269,26 @@ def run_alns(instance: Instance, config: ALNSConfig | None = None) -> ALNSResult
         # incumbent exists, snap back to it instead of accepting the current
         # candidate (otherwise infeasible drift persists indefinitely).
         if iters_since_improve >= config.t_last:
+            # Reset penalty weights so they don't stay saturated.
+            weights.alpha = weights.beta = weights.gamma = weights.epsilon = weights.phi = 1.0
             if best_sol is not None:
                 reference_sol = copy.deepcopy(best_sol)
-                refresh_solution_metrics(reference_sol, instance)
-                ref_cost, ref_viol = evaluate_solution(reference_sol, instance)
-                # Reset penalty weights so they don't stay saturated.
-                weights.alpha = weights.beta = weights.gamma = weights.epsilon = weights.phi = 1.0
-                reference_score = penalised_score(ref_cost, ref_viol, weights)
             else:
-                # No feasible solution yet — only accept the candidate as new
-                # reference if it actually improves the current reference.
-                if cand_score < reference_score - 1e-6:
-                    reference_sol = candidate
-                    reference_score = cand_score
-                # Also partially reset weights to avoid saturation stagnation.
-                weights.alpha = min(weights.alpha, 100.0)
-                weights.beta = min(weights.beta, 100.0)
-                weights.gamma = min(weights.gamma, 100.0)
-                weights.epsilon = min(weights.epsilon, 100.0)
-                weights.phi = min(weights.phi, 100.0)
+                # No feasible incumbent yet — restart from the LEAST-VIOLATING
+                # solution seen so far (fallback) rather than letting the
+                # reference drift. Combined with the weight reset this keeps the
+                # search actively driving toward feasibility instead of freezing.
+                reference_sol = copy.deepcopy(fallback_sol)
+            refresh_solution_metrics(reference_sol, instance)
+            reference_cost, reference_viol = evaluate_solution(reference_sol, instance)
+            reference_score = penalised_score(reference_cost, reference_viol, weights)
             iters_since_improve = 0
 
         # Penalty-weight update for next iteration.
         weights.update(cand_viol)
+        # Re-base the reference's penalised score under the UPDATED weights so
+        # next iteration's comparison is fair (see reference_cost/viol above).
+        reference_score = penalised_score(reference_cost, reference_viol, weights)
 
         cost_history.append(cand_cost if cand_viol.is_clean() else float("nan"))
         destroy_rw.end_iteration()
