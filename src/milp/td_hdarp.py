@@ -184,10 +184,17 @@ class TDHDARPModel:
         s_pickup = float(self.instance.others["pickup_duration"])
         s_delivery = float(self.instance.others["delivery_duration"])
 
-        # Depots
+        # Depots. El horizonte debe cubrir el deadline de entrega más tardío:
+        # las instancias PM cruzan medianoche y codifican sigma_i sin envolver
+        # (p.ej. hasta ~87060 s > 24 h). Si el depósito se topa en 24 h, toda ruta
+        # que entregue pasada la medianoche no puede regresar al depósito y Gurobi
+        # declara el modelo infactible en presolve. AM (deadlines 04-06 h) no se ve
+        # afectada porque su horizonte queda en 24 h.
+        max_sigma = float(self.passengers["sigma_i"].max())
+        horizon = max(24 * 3600.0, max_sigma + s_delivery + 3600.0)
         for d in (self.depot_start, self.depot_end):
             e[d] = 0.0
-            l[d] = 24 * 3600.0
+            l[d] = horizon
             q[d] = 0
             s[d] = 0.0
             r[d] = 0  # not used
